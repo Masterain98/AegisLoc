@@ -1,12 +1,19 @@
 package io.github.aeroloc.xposed.data
 
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.SharedPreferences
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.os.UserManager
+import android.util.Log
+import androidx.core.content.ContextCompat
 import io.github.aeroloc.xposed.model.AppOverride
 import io.github.aeroloc.xposed.model.CoordSystem
 import io.github.aeroloc.xposed.model.CoordTransform
@@ -25,16 +32,27 @@ import io.github.libxposed.service.HotReloadResult
 import io.github.libxposed.service.XposedService
 import io.github.libxposed.service.XposedServiceHelper
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.updateAndGet
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.yield
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -44,12 +62,15 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 
 object AeroLocRepository {
+    private const val TAG = "AeroLocRepository"
     private const val LOCAL_DISK_FLUSH_INTERVAL_MS = 5_000L
     private const val MAX_RECENT_MOCK_COORDS = 8
     private const val RECENT_MOCK_DEDUPE_METERS = 25.0
     private const val RECENT_SPOOFING_WINDOW_MS = 120_000L
+    private const val APP_CATALOG_BATCH_SIZE = 32
 
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val appCatalogScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val registrationLock = Any()
     // Service callbacks can arrive while libxposed holds its own listener lock.
     private val serviceLock = Any()
@@ -80,9 +101,35 @@ object AeroLocRepository {
     private var localReconciledWithRemote = false
     @Volatile
     private var lastLocalDiskFlushMs: Long = 0L
+    private val appCatalogLock = Any()
+    private var appCatalogJob: Job? = null
+    private var appCatalogInvalidationVersion = 1L
+    private var appCatalogLastScannedVersion = 0L
+    private var appCatalogReceiverRegistered = false
+    private val appCatalogReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            when (intent.action) {
+                Intent.ACTION_PACKAGE_ADDED,
+                Intent.ACTION_PACKAGE_REMOVED,
+                Intent.ACTION_PACKAGE_REPLACED -> invalidateAppCatalog()
+            }
+        }
+    }
 
     private val _config = MutableStateFlow(MockConfig())
     val config: StateFlow<MockConfig> = _config.asStateFlow()
+    val appRouting: Flow<AppRoutingState> = config
+        .map { current ->
+            AppRoutingState(
+                targetPackages = current.targetPackages,
+                gmsPassthroughPackages = current.gmsPassthroughPackages,
+                appOverrides = current.appOverrides
+            )
+        }
+        .distinctUntilChanged()
+
+    private val _appCatalog = MutableStateFlow(AppCatalogState())
+    val appCatalog: StateFlow<AppCatalogState> = _appCatalog.asStateFlow()
 
     private val _engineStatus = MutableStateFlow(XposedEngineStatus(selinuxStatus = readSelinuxStatus()))
     val engineStatus: StateFlow<XposedEngineStatus> = _engineStatus.asStateFlow()
@@ -129,9 +176,196 @@ object AeroLocRepository {
     fun init(context: Context) {
         val app = context.applicationContext
         appContext = app
+        registerAppCatalogReceiver(app)
         ensureLocalStateLoaded(app)
         registerXposedServiceIfNeeded()
     }
+
+    private fun registerAppCatalogReceiver(context: Context) {
+        synchronized(appCatalogLock) {
+            if (appCatalogReceiverRegistered) return
+            val filter = IntentFilter().apply {
+                addAction(Intent.ACTION_PACKAGE_ADDED)
+                addAction(Intent.ACTION_PACKAGE_REMOVED)
+                addAction(Intent.ACTION_PACKAGE_REPLACED)
+                addDataScheme("package")
+            }
+            runCatching {
+                ContextCompat.registerReceiver(
+                    context,
+                    appCatalogReceiver,
+                    filter,
+                    ContextCompat.RECEIVER_EXPORTED
+                )
+                appCatalogReceiverRegistered = true
+            }.onFailure { error ->
+                Log.w(TAG, "无法注册应用包变更监听", error)
+            }
+        }
+    }
+
+    fun ensureAppCatalogLoaded(
+        priorityPackages: Set<String> = emptySet(),
+        force: Boolean = false,
+        reason: String = if (force) "manual" else "page"
+    ) {
+        val context = appContext ?: return
+        synchronized(appCatalogLock) {
+            if (force) {
+                appCatalogInvalidationVersion++
+            }
+            if (appCatalogJob?.isActive == true) return
+            val hasSnapshot = _appCatalog.value.apps.isNotEmpty()
+            if (!force && hasSnapshot && appCatalogLastScannedVersion == appCatalogInvalidationVersion) {
+                return
+            }
+            val scanVersion = appCatalogInvalidationVersion
+            appCatalogJob = appCatalogScope.launch {
+                refreshAppCatalog(context, priorityPackages, scanVersion, reason)
+            }
+        }
+    }
+
+    fun invalidateAppCatalog() {
+        synchronized(appCatalogLock) {
+            appCatalogInvalidationVersion++
+        }
+    }
+
+    private suspend fun refreshAppCatalog(
+        context: Context,
+        priorityPackages: Set<String>,
+        scanVersion: Long,
+        reason: String
+    ) {
+        val startedAt = SystemClock.elapsedRealtime()
+        _appCatalog.update {
+            it.copy(
+                isRefreshing = true,
+                isComplete = false,
+                lastError = null,
+                lastRefreshReason = reason,
+                refreshCount = it.refreshCount + 1
+            )
+        }
+        try {
+            val pm = context.packageManager
+            val rawApps = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                pm.getInstalledApplications(PackageManager.ApplicationInfoFlags.of(0L))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getInstalledApplications(0)
+            }
+            currentCoroutineContext().ensureActive()
+            Log.d(
+                TAG,
+                "应用目录 PackageManager 完成 reason=$reason count=${rawApps.size} elapsed=${SystemClock.elapsedRealtime() - startedAt}ms"
+            )
+
+            val entries = rawApps
+                .asSequence()
+                .filter { it.packageName != context.packageName }
+                .sortedWith(
+                    compareBy<ApplicationInfo> {
+                        when {
+                            (it.flags and ApplicationInfo.FLAG_SYSTEM) == 0 -> 0
+                            priorityPackages.contains(it.packageName) -> 1
+                            else -> 2
+                        }
+                    }.thenBy { it.packageName }
+                )
+                .toList()
+
+            val previous = _appCatalog.value.apps.associateBy { it.packageName }
+            val merged = LinkedHashMap<String, io.github.aeroloc.xposed.model.InstalledAppInfo>(entries.size)
+            entries.forEach { info ->
+                val isSystem = (info.flags and ApplicationInfo.FLAG_SYSTEM) != 0
+                merged[info.packageName] = previous[info.packageName]
+                    ?.takeIf { it.isSystem == isSystem }
+                    ?: io.github.aeroloc.xposed.model.InstalledAppInfo(
+                        packageName = info.packageName,
+                        appName = info.packageName,
+                        isSystem = isSystem
+                    )
+            }
+
+            _appCatalog.update {
+                it.copy(
+                    apps = merged.values.toList(),
+                    isRefreshing = true,
+                    isComplete = false,
+                    lastError = null
+                )
+            }
+            Log.d(
+                TAG,
+                "应用目录首批提交 reason=$reason count=${merged.size} elapsed=${SystemClock.elapsedRealtime() - startedAt}ms"
+            )
+
+            for (batch in entries.chunked(APP_CATALOG_BATCH_SIZE)) {
+                currentCoroutineContext().ensureActive()
+                batch.forEach { info ->
+                    currentCoroutineContext().ensureActive()
+                    val label = runCatching { pm.getApplicationLabel(info).toString().trim() }
+                        .getOrNull()
+                        ?.takeIf { it.isNotEmpty() }
+                        ?: info.packageName
+                    merged[info.packageName] = io.github.aeroloc.xposed.model.InstalledAppInfo(
+                        packageName = info.packageName,
+                        appName = label,
+                        isSystem = (info.flags and ApplicationInfo.FLAG_SYSTEM) != 0
+                    )
+                }
+                _appCatalog.update {
+                    it.copy(
+                        apps = merged.values.toList(),
+                        isRefreshing = true,
+                        isComplete = false,
+                        lastError = null
+                    )
+                }
+                yield()
+            }
+
+            synchronized(appCatalogLock) {
+                appCatalogLastScannedVersion = scanVersion
+            }
+            _appCatalog.update {
+                it.copy(
+                    apps = merged.values.toList(),
+                    isRefreshing = false,
+                    isComplete = true,
+                    lastError = null
+                )
+            }
+            Log.d(TAG, "应用目录刷新完成 reason=$reason count=${entries.size} elapsed=${SystemClock.elapsedRealtime() - startedAt}ms")
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (error: Throwable) {
+            _appCatalog.update {
+                it.copy(
+                    isRefreshing = false,
+                    isComplete = it.apps.isNotEmpty() && it.isComplete,
+                    lastError = error.message ?: error.javaClass.simpleName
+                )
+            }
+            Log.w(TAG, "应用目录刷新失败 reason=$reason", error)
+        } finally {
+            val shouldRetry = synchronized(appCatalogLock) {
+                appCatalogJob = null
+                appCatalogLastScannedVersion != appCatalogInvalidationVersion
+            }
+            if (shouldRetry) {
+                ensureAppCatalogLoaded(
+                    priorityPackages = effectivePackages(_config.value),
+                    reason = "package-change"
+                )
+            }
+        }
+    }
+
+    private fun effectivePackages(config: MockConfig): Set<String> =
+        config.targetPackages + config.gmsPassthroughPackages
 
     private fun recordMockCoordIfActive(cfg: MockConfig) {
         if (cfg.enabled && cfg.targetPackages.isNotEmpty()) {
@@ -393,6 +627,100 @@ object AeroLocRepository {
                     runningTargets = emptyList(),
                     selinuxStatus = selinux,
                     lastHotReloadMessage = "状态刷新异常: ${err.message}"
+                )
+            }
+        }
+    }
+
+    fun isPackageInScope(packageName: String): Boolean =
+        _engineStatus.value.scope.contains(packageName)
+
+    fun requestAppScope(
+        packageName: String,
+        onComplete: (ScopeOperationResult) -> Unit = {}
+    ) {
+        Log.d(TAG, "请求 LSPosed scope package=$packageName")
+        val svc = xposedService
+        if (svc == null) {
+            Log.d(TAG, "LSPosed scope 请求失败，服务未连接 package=$packageName")
+            postToMain { onComplete(ScopeOperationResult(false, "LSPosed 服务未连接，无法激活 $packageName 的作用域")) }
+            return
+        }
+        if (svc.apiVersion < XposedService.API_102) {
+            Log.d(TAG, "LSPosed scope 请求失败，API=${svc.apiVersion} package=$packageName")
+            postToMain { onComplete(ScopeOperationResult(false, "当前 LSPosed API 不支持动态作用域请求")) }
+            return
+        }
+        if (isPackageInScope(packageName)) {
+            postToMain { onComplete(ScopeOperationResult(true, "$packageName 已在 LSPosed 作用域中")) }
+            return
+        }
+        runCatching {
+            svc.requestScope(
+                listOf(packageName),
+                object : XposedService.OnScopeEventListener {
+                    override fun onScopeRequestApproved(approved: List<String>) {
+                        Log.d(TAG, "LSPosed scope 已批准 package=$packageName approved=$approved")
+                        postToMain {
+                            refreshEngineStatus()
+                            onComplete(ScopeOperationResult(true, "已请求 LSPosed 激活 $packageName 的作用域"))
+                        }
+                    }
+
+                    override fun onScopeRequestFailed(message: String) {
+                        Log.d(TAG, "LSPosed scope 被拒绝 package=$packageName message=$message")
+                        postToMain {
+                            onComplete(ScopeOperationResult(false, "LSPosed 未批准 $packageName 的作用域：$message"))
+                        }
+                    }
+                }
+            )
+        }.onFailure { error ->
+            Log.w(TAG, "LSPosed scope 请求异常 package=$packageName", error)
+            postToMain {
+                onComplete(
+                    ScopeOperationResult(
+                        false,
+                        "请求 $packageName 的 LSPosed 作用域失败：${error.message ?: "未知错误"}"
+                    )
+                )
+            }
+        }
+    }
+
+    fun removeAppScope(
+        packageName: String,
+        onComplete: (ScopeOperationResult) -> Unit = {}
+    ) {
+        Log.d(TAG, "移除 LSPosed scope package=$packageName")
+        val svc = xposedService
+        if (svc == null) {
+            Log.d(TAG, "LSPosed scope 移除失败，服务未连接 package=$packageName")
+            postToMain { onComplete(ScopeOperationResult(false, "LSPosed 服务未连接，无法移除 $packageName 的作用域")) }
+            return
+        }
+        if (svc.apiVersion < XposedService.API_102) {
+            Log.d(TAG, "LSPosed scope 移除失败，API=${svc.apiVersion} package=$packageName")
+            postToMain { onComplete(ScopeOperationResult(false, "当前 LSPosed API 不支持动态作用域移除")) }
+            return
+        }
+        if (!isPackageInScope(packageName)) {
+            postToMain { onComplete(ScopeOperationResult(true, "$packageName 已不在 LSPosed 作用域中")) }
+            return
+        }
+        runCatching {
+            svc.removeScope(listOf(packageName))
+            mainHandler.postDelayed({
+                refreshEngineStatus()
+                onComplete(ScopeOperationResult(true, "已请求移除 $packageName 的 LSPosed 作用域"))
+            }, 200L)
+        }.onFailure { error ->
+            postToMain {
+                onComplete(
+                    ScopeOperationResult(
+                        false,
+                        "移除 $packageName 的 LSPosed 作用域失败：${error.message ?: "未知错误"}"
+                    )
                 )
             }
         }

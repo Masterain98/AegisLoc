@@ -1,8 +1,5 @@
 package io.github.aeroloc.xposed.ui.screens
 
-import android.content.pm.ApplicationInfo
-import android.content.pm.PackageManager
-import android.os.Build
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -20,6 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -42,17 +40,16 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -76,6 +73,8 @@ import com.itos.coui.switch.Switch as CouiSwitch
 import com.itos.coui.textfield.UnderlinedTextField
 import com.itos.coui.theme.CouiTheme
 import io.github.aeroloc.xposed.data.AeroLocRepository
+import io.github.aeroloc.xposed.data.AppRoutingState
+import io.github.aeroloc.xposed.data.filterAndSortInstalledApps
 import io.github.aeroloc.xposed.model.AppOverride
 import io.github.aeroloc.xposed.model.CoordValidator
 import io.github.aeroloc.xposed.model.InstalledAppInfo
@@ -83,23 +82,170 @@ import io.github.aeroloc.xposed.model.PlaceSearchItem
 import io.github.aeroloc.xposed.model.PlaceSearchResult
 import io.github.aeroloc.xposed.model.PlaceSearcher
 import io.github.aeroloc.xposed.ui.theme.TabularCompactStyle
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.FlowPreview
 import java.util.Locale
 
+private const val APP_SCOPE_CHANGE_DEBOUNCE_MS = 800L
+
+private data class ScopeRemovalRequest(
+    val packageName: String,
+    val appName: String
+)
+
 @Composable
+private fun AppSectionHeader(
+    title: String,
+    count: Int,
+    titleColor: Color,
+    summaryColor: Color,
+    topPadding: androidx.compose.ui.unit.Dp = 8.dp
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 28.dp, end = 28.dp, top = topPadding, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleSmall,
+            color = titleColor,
+            fontWeight = FontWeight.SemiBold
+        )
+        Text(
+            text = count.toString(),
+            style = MaterialTheme.typography.labelMedium,
+            color = summaryColor
+        )
+    }
+}
+
+@Composable
+private fun AppPolicyRow(
+    app: InstalledAppInfo,
+    isFirst: Boolean,
+    isLast: Boolean,
+    isVirtualTarget: Boolean,
+    isGmsPassthrough: Boolean,
+    override: AppOverride?,
+    cardColor: Color,
+    titleColor: Color,
+    summaryColor: Color,
+    onEditOverride: () -> Unit,
+    onCyclePolicy: () -> Unit
+) {
+    val rowShape = when {
+        isFirst && isLast -> RoundedCornerShape(22.dp)
+        isFirst -> RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)
+        isLast -> RoundedCornerShape(bottomStart = 22.dp, bottomEnd = 22.dp)
+        else -> RoundedCornerShape(0.dp)
+    }
+    val policyLabel = when {
+        isGmsPassthrough -> "GMS 透传"
+        isVirtualTarget -> "虚拟定位"
+        else -> "未选择"
+    }
+    val policyColor = when {
+        isGmsPassthrough -> MaterialTheme.colorScheme.primary
+        isVirtualTarget -> MaterialTheme.colorScheme.tertiary
+        else -> summaryColor
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp)
+            .clip(rowShape)
+            .background(cardColor)
+    ) {
+        CouiItem(
+            title = {
+                Text(
+                    text = app.appName,
+                    color = titleColor,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            },
+            summary = {
+                Column {
+                    Text(
+                        text = app.packageName,
+                        color = summaryColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (override != null) {
+                        Text(
+                            text = String.format(
+                                Locale.US,
+                                "独立坐标 %.5f, %.5f",
+                                override.latitude,
+                                override.longitude
+                            ),
+                            style = TabularCompactStyle,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+            },
+            trailing = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    CouiButton(
+                        style = CouiButtonStyle.Transparent,
+                        contentPadding = PaddingValues(0.dp),
+                        enabled = !isGmsPassthrough,
+                        onClick = onEditOverride
+                    ) {
+                        Icon(
+                            Icons.Filled.EditLocationAlt,
+                            contentDescription = "独立坐标覆盖",
+                            modifier = Modifier.size(20.dp),
+                            tint = if (override != null) MaterialTheme.colorScheme.primary else summaryColor
+                        )
+                    }
+                    CouiButton(
+                        style = CouiButtonStyle.Transparent,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                        onClick = onCyclePolicy
+                    ) {
+                        Text(
+                            text = policyLabel,
+                            color = policyColor,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (isGmsPassthrough || isVirtualTarget) {
+                                FontWeight.SemiBold
+                            } else {
+                                FontWeight.Normal
+                            }
+                        )
+                    }
+                }
+            }
+        )
+        if (!isLast) CouiDivider()
+    }
+}
+
+@Composable
+@OptIn(FlowPreview::class)
 fun AppsScreen(
     contentPadding: PaddingValues,
     onShowMessage: (String) -> Unit
 ) {
-    val context = LocalContext.current
     val focusManager = LocalFocusManager.current
     val scope = rememberCoroutineScope()
     val lifecycleOwner = LocalLifecycleOwner.current
     val isDark = CouiTheme.isDark
     val pageColors = CouiPageDefaults.themeColors()
-    val config by AeroLocRepository.config.collectAsState()
+    val appRouting by AeroLocRepository.appRouting.collectAsState(initial = AppRoutingState())
+    val appCatalog by AeroLocRepository.appCatalog.collectAsState()
     val favorites by AeroLocRepository.favorites.collectAsState()
     val tileProvider by AeroLocRepository.tileProvider.collectAsState()
     val defaultSearchProvider by AeroLocRepository.defaultSearchProvider.collectAsState()
@@ -107,8 +253,7 @@ fun AppsScreen(
     val tencentApiKey by AeroLocRepository.tencentApiKey.collectAsState()
     val baiduApiKey by AeroLocRepository.baiduApiKey.collectAsState()
 
-    var installedApps by remember { mutableStateOf<List<InstalledAppInfo>>(emptyList()) }
-    var reloadTrigger by remember { mutableIntStateOf(0) }
+    var pendingScopeRemovals by remember { mutableStateOf<List<ScopeRemovalRequest>>(emptyList()) }
     var searchQuery by remember { mutableStateOf("") }
     var showSystemApps by rememberSaveable { mutableStateOf(false) }
 
@@ -125,6 +270,17 @@ fun AppsScreen(
     var placeStatusText by remember { mutableStateOf<String?>(null) }
     var placeStatusIsError by remember { mutableStateOf(false) }
     var selectedFavoriteId by remember { mutableStateOf<String?>(null) }
+
+    val installedApps = appCatalog.apps
+    val targetPackages = appRouting.targetPackages
+    val gmsPassthroughPackages = appRouting.gmsPassthroughPackages
+    val appOverrides = appRouting.appOverrides
+    val effectivePackages = remember(targetPackages, gmsPassthroughPackages) {
+        targetPackages + gmsPassthroughPackages
+    }
+    val latestEffectivePackages by rememberUpdatedState(effectivePackages)
+    val latestInstalledApps by rememberUpdatedState(installedApps)
+    val latestShowMessage by rememberUpdatedState(onShowMessage)
 
     val activeSearchSource = PlaceSearcher.resolveSource(
         tileProvider,
@@ -149,9 +305,9 @@ fun AppsScreen(
                     baiduApiKey
                 )
                 val nearLat = CoordValidator.parseFiniteDouble(latDraft)
-                    ?.takeIf { CoordValidator.isValidLat(it) } ?: config.latitude
+                    ?.takeIf { CoordValidator.isValidLat(it) } ?: AeroLocRepository.config.value.latitude
                 val nearLng = CoordValidator.parseFiniteDouble(lngDraft)
-                    ?.takeIf { CoordValidator.isValidLng(it) } ?: config.longitude
+                    ?.takeIf { CoordValidator.isValidLng(it) } ?: AeroLocRepository.config.value.longitude
                 val result = PlaceSearcher.search(
                     query = placeQuery,
                     source = source,
@@ -185,11 +341,23 @@ fun AppsScreen(
         CouiDialogDefaults.material(isDark)
     } else null
 
-    // Reload installed apps automatically whenever returning to the app
+    // The repository retains the catalog when this tab leaves composition.
+    LaunchedEffect(Unit) {
+        AeroLocRepository.ensureAppCatalogLoaded(
+            priorityPackages = effectivePackages,
+            reason = "page"
+        )
+    }
+
+    // A package broadcast marks the catalog dirty. Resume only starts work when the
+    // repository has a new invalidation version, so returning to the tab is cheap.
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                reloadTrigger++
+                AeroLocRepository.ensureAppCatalogLoaded(
+                    priorityPackages = latestEffectivePackages,
+                    reason = "resume"
+                )
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -198,59 +366,135 @@ fun AppsScreen(
         }
     }
 
-    LaunchedEffect(reloadTrigger) {
-        installedApps = withContext(Dispatchers.IO) {
-            val pm = context.packageManager
-            val rawApps = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                pm.getInstalledApplications(PackageManager.ApplicationInfoFlags.of(0L))
-            } else {
-                @Suppress("DEPRECATION")
-                pm.getInstalledApplications(0)
-            }
-            rawApps
-                .filter { it.packageName != context.packageName }
-                .map { info ->
-                    val isSys = (info.flags and ApplicationInfo.FLAG_SYSTEM) != 0
-                    InstalledAppInfo(
-                        packageName = info.packageName,
-                        appName = pm.getApplicationLabel(info).toString(),
-                        isSystem = isSys
-                    )
-                }
-                .sortedWith(
-                    compareByDescending<InstalledAppInfo> {
-                        config.targetPackages.contains(it.packageName) ||
-                            config.gmsPassthroughPackages.contains(it.packageName)
+    LaunchedEffect(Unit) {
+        var lastStableEffectivePackages: Set<String>? = null
+        AeroLocRepository.appRouting
+            .map { routing -> routing.targetPackages + routing.gmsPassthroughPackages }
+            .distinctUntilChanged()
+            .debounce(APP_SCOPE_CHANGE_DEBOUNCE_MS)
+            .collect { activePackages ->
+                val previous = lastStableEffectivePackages
+                lastStableEffectivePackages = activePackages
+                pendingScopeRemovals = pendingScopeRemovals.filterNot { it.packageName in activePackages }
+                if (previous == null) return@collect
+
+                val added = activePackages - previous
+                val removed = previous - activePackages
+
+                added.forEach { packageName ->
+                    if (!AeroLocRepository.isPackageInScope(packageName)) {
+                        val appName = latestInstalledApps
+                            .firstOrNull { it.packageName == packageName }
+                            ?.appName
+                            ?.takeIf { it.isNotBlank() }
+                            ?: packageName
+                        latestShowMessage("正在请求 LSPosed 激活 $appName 的作用域")
+                        AeroLocRepository.requestAppScope(packageName) { result ->
+                            latestShowMessage(result.message)
+                        }
                     }
-                        .thenBy { it.appName.lowercase(Locale.getDefault()) }
-                )
-        }
+                }
+
+                removed.forEach { packageName ->
+                    if (AeroLocRepository.isPackageInScope(packageName)) {
+                        val appName = latestInstalledApps
+                            .firstOrNull { it.packageName == packageName }
+                            ?.appName
+                            ?.takeIf { it.isNotBlank() }
+                            ?: packageName
+                        val request = ScopeRemovalRequest(packageName, appName)
+                        if (pendingScopeRemovals.none { it.packageName == packageName }) {
+                            pendingScopeRemovals = pendingScopeRemovals + request
+                        }
+                    }
+                }
+            }
     }
 
     val filteredApps = remember(
         installedApps,
         searchQuery,
         showSystemApps,
-        config.targetPackages,
-        config.gmsPassthroughPackages
+        targetPackages,
+        gmsPassthroughPackages
     ) {
-        val q = searchQuery.trim().lowercase(Locale.getDefault())
-        installedApps
-            .filter { app ->
-                (showSystemApps || !app.isSystem ||
-                    config.targetPackages.contains(app.packageName) ||
-                    config.gmsPassthroughPackages.contains(app.packageName)) &&
-                    (q.isEmpty() ||
-                        app.appName.lowercase(Locale.getDefault()).contains(q) ||
-                        app.packageName.lowercase(Locale.getDefault()).contains(q))
-            }
-            .sortedWith(
-                compareByDescending<InstalledAppInfo> {
-                    config.targetPackages.contains(it.packageName) ||
-                        config.gmsPassthroughPackages.contains(it.packageName)
+        filterAndSortInstalledApps(
+            apps = installedApps,
+            query = searchQuery,
+            showSystemApps = showSystemApps,
+            effectivePackages = effectivePackages
+        )
+    }
+    val enabledApps = remember(filteredApps, effectivePackages) {
+        filteredApps.filter { effectivePackages.contains(it.packageName) }
+    }
+    val disabledApps = remember(filteredApps, effectivePackages) {
+        filteredApps.filterNot { effectivePackages.contains(it.packageName) }
+    }
+
+    fun LazyListScope.renderAppRows(
+        apps: List<InstalledAppInfo>,
+        sectionKey: String
+    ) {
+        itemsIndexed(
+            items = apps,
+            key = { _, app -> "$sectionKey:${app.packageName}" },
+            contentType = { _, _ -> "installed_app" }
+        ) { idx, app ->
+            val isVirtualTarget = targetPackages.contains(app.packageName)
+            val isGmsPassthrough = gmsPassthroughPackages.contains(app.packageName)
+            val override = appOverrides[app.packageName]
+            AppPolicyRow(
+                app = app,
+                isFirst = idx == 0,
+                isLast = idx == apps.lastIndex,
+                isVirtualTarget = isVirtualTarget,
+                isGmsPassthrough = isGmsPassthrough,
+                override = override,
+                cardColor = pageColors.card,
+                titleColor = pageColors.title,
+                summaryColor = pageColors.summary,
+                onEditOverride = {
+                    editingPkg = app.packageName
+                    editingAppName = app.appName
+                    val currentConfig = AeroLocRepository.config.value
+                    latDraft = String.format(
+                        Locale.US,
+                        "%.6f",
+                        override?.latitude ?: currentConfig.latitude
+                    )
+                    lngDraft = String.format(
+                        Locale.US,
+                        "%.6f",
+                        override?.longitude ?: currentConfig.longitude
+                    )
+                    altDraft = String.format(
+                        Locale.US,
+                        "%.1f",
+                        override?.altitude ?: currentConfig.altitude
+                    )
+                    placeQuery = ""
+                    placeResults = emptyList()
+                    placeStatusText = null
+                    placeStatusIsError = false
+                    selectedFavoriteId = null
+                    overrideDialogVisible = true
+                },
+                onCyclePolicy = {
+                    when {
+                        isGmsPassthrough -> AeroLocRepository.toggleGmsPassthroughPackage(
+                            app.packageName,
+                            false
+                        )
+                        isVirtualTarget -> AeroLocRepository.toggleGmsPassthroughPackage(
+                            app.packageName,
+                            true
+                        )
+                        else -> AeroLocRepository.toggleTargetPackage(app.packageName, true)
+                    }
                 }
-                    .thenBy { it.appName.lowercase(Locale.getDefault()) }
             )
+        }
     }
 
     LazyColumn(
@@ -265,7 +509,7 @@ fun AppsScreen(
         // 1. Search, Refresh & System App Toggle
         item(key = "app_filter") {
             CouiGroup(
-                title = "应用分流 (${config.targetPackages.size + config.gmsPassthroughPackages.size} 已生效)",
+                title = "应用分流 (${effectivePackages.size} 已生效)",
                 colors = pageColors
             ) {
                 Row(
@@ -286,8 +530,12 @@ fun AppsScreen(
                         style = CouiButtonStyle.Transparent,
                         contentPadding = PaddingValues(0.dp),
                         onClick = {
-                            reloadTrigger++
-                            onShowMessage("已刷新已安装应用列表")
+                            AeroLocRepository.ensureAppCatalogLoaded(
+                                priorityPackages = effectivePackages,
+                                force = true,
+                                reason = "manual"
+                            )
+                            onShowMessage("已开始刷新已安装应用列表")
                         }
                     ) {
                         Icon(
@@ -343,141 +591,67 @@ fun AppsScreen(
                 }
             }
         } else {
-            itemsIndexed(
-                items = filteredApps,
-                key = { _, app -> app.packageName }
-            ) { idx, app ->
-                val isFirst = idx == 0
-                val isLast = idx == filteredApps.lastIndex
-                val rowShape = when {
-                    isFirst && isLast -> RoundedCornerShape(22.dp)
-                    isFirst -> RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)
-                    isLast -> RoundedCornerShape(bottomStart = 22.dp, bottomEnd = 22.dp)
-                    else -> RoundedCornerShape(0.dp)
-                }
-                val isVirtualTarget = config.targetPackages.contains(app.packageName)
-                val isGmsPassthrough = config.gmsPassthroughPackages.contains(app.packageName)
-                val policyLabel = when {
-                    isGmsPassthrough -> "GMS 透传"
-                    isVirtualTarget -> "虚拟定位"
-                    else -> "未选择"
-                }
-                val override = config.appOverrides[app.packageName]
-
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp)
-                        .clip(rowShape)
-                        .background(pageColors.card)
-                ) {
-                    CouiItem(
-                        title = {
-                            Text(
-                                text = app.appName,
-                                color = pageColors.title,
-                                fontWeight = FontWeight.Medium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        },
-                        summary = {
-                            Column {
-                                Text(
-                                    text = app.packageName,
-                                    color = pageColors.summary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                if (override != null) {
-                                    Text(
-                                        text = String.format(
-                                            Locale.US,
-                                            "独立坐标 %.5f, %.5f",
-                                            override.latitude,
-                                            override.longitude
-                                        ),
-                                        style = TabularCompactStyle,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                }
-                            }
-                        },
-                        trailing = {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                CouiButton(
-                                    style = CouiButtonStyle.Transparent,
-                                    contentPadding = PaddingValues(0.dp),
-                                    enabled = !isGmsPassthrough,
-                                    onClick = {
-                                        editingPkg = app.packageName
-                                        editingAppName = app.appName
-                                        latDraft = String.format(
-                                            Locale.US,
-                                            "%.6f",
-                                            override?.latitude ?: config.latitude
-                                        )
-                                        lngDraft = String.format(
-                                            Locale.US,
-                                            "%.6f",
-                                            override?.longitude ?: config.longitude
-                                        )
-                                        altDraft = String.format(
-                                            Locale.US,
-                                            "%.1f",
-                                            override?.altitude ?: config.altitude
-                                        )
-                                        placeQuery = ""
-                                        placeResults = emptyList()
-                                        placeStatusText = null
-                                        placeStatusIsError = false
-                                        selectedFavoriteId = null
-                                        overrideDialogVisible = true
-                                    }
-                                ) {
-                                    Icon(
-                                        Icons.Filled.EditLocationAlt,
-                                        contentDescription = "独立坐标覆盖",
-                                        modifier = Modifier.size(20.dp),
-                                        tint = if (override != null) MaterialTheme.colorScheme.primary else pageColors.summary
-                                    )
-                                }
-                                CouiButton(
-                                    style = CouiButtonStyle.Transparent,
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                                    onClick = {
-                                        when {
-                                            isGmsPassthrough -> AeroLocRepository.toggleGmsPassthroughPackage(
-                                                app.packageName,
-                                                false
-                                            )
-                                            isVirtualTarget -> AeroLocRepository.toggleGmsPassthroughPackage(
-                                                app.packageName,
-                                                true
-                                            )
-                                            else -> AeroLocRepository.toggleTargetPackage(app.packageName, true)
-                                        }
-                                    }
-                                ) {
-                                    Text(
-                                        text = policyLabel,
-                                        color = when {
-                                            isGmsPassthrough -> MaterialTheme.colorScheme.primary
-                                            isVirtualTarget -> pageColors.title
-                                            else -> pageColors.summary
-                                        },
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = if (isGmsPassthrough || isVirtualTarget) FontWeight.Medium else FontWeight.Normal
-                                    )
-                                }
-                            }
-                        }
+            if (enabledApps.isNotEmpty()) {
+                item(key = "enabled_apps_header") {
+                    AppSectionHeader(
+                        title = "已启用",
+                        count = enabledApps.size,
+                        titleColor = MaterialTheme.colorScheme.primary,
+                        summaryColor = pageColors.summary,
+                        topPadding = 4.dp
                     )
-                    if (!isLast) CouiDivider()
                 }
+                renderAppRows(enabledApps, "enabled")
+            }
+            if (disabledApps.isNotEmpty()) {
+                item(key = "disabled_apps_header") {
+                    AppSectionHeader(
+                        title = "未启用",
+                        count = disabledApps.size,
+                        titleColor = pageColors.summary,
+                        summaryColor = pageColors.summary,
+                        topPadding = 18.dp
+                    )
+                }
+                renderAppRows(disabledApps, "disabled")
             }
         }
     }
+
+    val pendingScopeRemoval = pendingScopeRemovals.firstOrNull()
+    CouiDialog(
+        visible = pendingScopeRemoval != null,
+        onDismissRequest = {
+            if (pendingScopeRemoval != null) {
+                pendingScopeRemovals = pendingScopeRemovals.drop(1)
+            }
+        },
+        title = "移除 LSPosed 作用域？",
+        message = pendingScopeRemoval?.let {
+            "${it.appName} 已取消生效。是否同时从 LSPosed 作用域中移除 ${it.packageName}？"
+        } ?: "",
+        confirmAction = CouiDialogAction(
+            text = "移除作用域",
+            onClick = {
+                val request = pendingScopeRemoval ?: return@CouiDialogAction
+                pendingScopeRemovals = pendingScopeRemovals.drop(1)
+                AeroLocRepository.removeAppScope(request.packageName) { result ->
+                    latestShowMessage(result.message)
+                }
+            }
+        ),
+        dismissAction = CouiDialogAction(
+            text = "保留作用域",
+            onClick = {
+                if (pendingScopeRemoval != null) {
+                    pendingScopeRemovals = pendingScopeRemovals.drop(1)
+                    latestShowMessage("已保留 ${pendingScopeRemoval.packageName} 的 LSPosed 作用域")
+                }
+            }
+        ),
+        material = dialogMaterial,
+        backdrop = windowBackdrop
+    )
 
     // Persistent Per-App Coordinate Override Dialog
     CouiDialog(
@@ -756,9 +930,9 @@ fun AppsScreen(
             }
         ),
         dismissAction = CouiDialogAction(
-            text = if (config.appOverrides.containsKey(editingPkg)) "清除覆盖" else "取消",
+            text = if (appOverrides.containsKey(editingPkg)) "清除覆盖" else "取消",
             onClick = {
-                if (config.appOverrides.containsKey(editingPkg)) {
+                if (appOverrides.containsKey(editingPkg)) {
                     AeroLocRepository.removeAppOverride(editingPkg)
                     onShowMessage("已清除 $editingAppName 的独立坐标")
                 }

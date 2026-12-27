@@ -1,6 +1,7 @@
 package io.github.aeroloc.xposed.model
 
 import io.github.aeroloc.xposed.data.ConfigKeys
+import java.util.Locale
 
 enum class CoordSystem(val label: String) {
     WGS84("WGS-84"),
@@ -108,7 +109,9 @@ data class RouteWaypoint(
 data class InstalledAppInfo(
     val packageName: String,
     val appName: String,
-    val isSystem: Boolean
+    val isSystem: Boolean,
+    val normalizedName: String = appName.lowercase(Locale.ROOT),
+    val normalizedSearch: String = "$appName $packageName".lowercase(Locale.ROOT)
 )
 
 data class RouteState(

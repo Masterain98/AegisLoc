@@ -8,14 +8,15 @@ AeroLoc uses the following third-party components. Each keeps its own license an
 |---|---|---|---|
 | libxposed API 102 | Modern Xposed module API (compileOnly) | Apache-2.0 | https://github.com/libxposed/api |
 | libxposed service 102 | Module <-> framework service, RemotePreferences (bundled) | Apache-2.0 | https://github.com/libxposed/service |
-| COUI-Kit 17.0.1 (coui, coui-material3, coui-icons) | ColorOS-style Compose UI (bundled) | MPL-2.0 | https://github.com/ItosEO/COUI-Kit |
+| Google Places SDK for Android 6.1.0 | Optional Google Places Text Search (New) (bundled) | Google Maps Platform Terms of Service | https://developers.google.com/maps/documentation/places/android-sdk |
 | AndroidX (Compose UI/Foundation/Material3/Animation, Core KTX, Activity, Lifecycle, DynamicAnimation) | App framework (bundled) | Apache-2.0 | https://developer.android.com/jetpack/androidx |
 | Kotlin standard library, kotlinx.coroutines | Language runtime (bundled) | Apache-2.0 | https://github.com/JetBrains/kotlin, https://github.com/Kotlin/kotlinx.coroutines |
 | JUnit 4 / org.json / kotlinx-coroutines-test | Unit tests only, not shipped | JUnit: EPL-1.0; org.json: see https://github.com/stleary/JSON-java; coroutines-test: Apache-2.0 | - |
 
 ## Notes
 
-- **License compatibility.** Apache-2.0 (version 2.0) and MPL-2.0 are compatible with distribution as part of a work licensed under GPL-3.0. MPL-2.0 covers only COUI-Kit's own source files (file-level copyleft); AeroLoc's code is a separate larger work.
-- **COUI-Kit bundled materials.** COUI-Kit's NOTICE states that some of its resources are not MPL-2.0: Skia code under the BSD 3-clause license (Google), AndroidX icon paths under Apache-2.0, and some ColorOS-derived icons and images whose original-vendor rights are reserved. Those remain under their own terms; see https://github.com/ItosEO/COUI-Kit/blob/main/NOTICE.
-- **Map data.** OpenStreetMap (ODbL), AMap (Gaode), Tencent Map and Baidu Map tiles, plus the Nominatim / AMap / Tencent / Baidu WebService search APIs, are fetched over the network at runtime and are not distributed with AeroLoc; follow their respective usage policies. User-supplied API keys are stored only in the app's local preferences and are never committed to the repository.
+- Google Maps Platform is optional and uses the network at runtime. Google Roadmap tiles are served by the Map Tiles API; place search is provided by Places API (New) through the Places SDK for Android. A Google Cloud project with billing enabled and the relevant APIs enabled is required.
+- Google API keys are entered by the user at runtime and are not bundled in the APK, committed to this repository, or included in exported configuration. Apply API restrictions appropriate for each service and follow Google's key security guidance.
+- Google Roadmap must retain the Google Maps logo and the dynamic attribution returned by the Map Tiles API. Google tiles are not included in AeroLoc's offline data or long-term cache. Requests and data remain subject to the [Google Maps Platform Terms of Service](https://cloud.google.com/maps-platform/terms/), [Map Tiles API policies](https://developers.google.com/maps/documentation/tile/policies), and [Places SDK attribution requirements](https://developers.google.com/maps/documentation/places/android-sdk/policies).
+- Map data from OpenStreetMap, AMap, Tencent Map, Baidu Map, Google Maps Platform and the Nominatim / AMap / Tencent / Baidu WebService search APIs is fetched over the network at runtime and is not distributed with AeroLoc. Follow each provider's usage policies and attribution requirements.
 - Test-only dependencies are not part of the distributed APK.

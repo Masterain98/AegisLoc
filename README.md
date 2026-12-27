@@ -2,7 +2,7 @@
 
 <p align="center">
 <b>基于 libxposed API 102 的系统级虚拟定位模块</b><br/>
-零注入目标应用 · 不修改SELinux · COUI 原生界面
+零注入目标应用 · 不修改 SELinux · 原生 Material 3 Expressive 界面
 </p>
 
 <p align="center">
@@ -10,7 +10,7 @@
 <img src="https://img.shields.io/badge/libxposed-API%20102-007AFF" alt="libxposed API 102"/>
 <img src="https://img.shields.io/badge/SELinux-Enforcing-007AFF" alt="SELinux Enforcing"/>
 <img src="https://img.shields.io/badge/Kotlin-2.4.20-7F52FF?logo=kotlin&logoColor=white" alt="Kotlin"/>
-<img src="https://img.shields.io/badge/UI-COUI--Kit%2017-007AFF" alt="COUI-Kit"/>
+<img src="https://img.shields.io/badge/UI-Material%203%20Expressive-6750A4" alt="Material 3 Expressive"/>
 </p>
 
 **AeroLoc** 是一款专为现代 **libxposed API 102** 打造的 Android 框架层虚拟定位模块。常规定位拦截与反纠偏在 `system_server` 与 `com.android.phone` 中完成，支持按应用分流、独立坐标覆盖、悬浮摇杆、轨迹模拟和热重载。最重要的是承诺免费，无任何付费选项😋😋
@@ -44,6 +44,8 @@
 * **实时移动模拟与自由选点**
 
   * **免费交互式地图**：纯 Jetpack Compose 原生 GPU `Canvas` 瓦片渲染引擎（支持跨页共享缓存、离线网格兜底、1:1 地图与下拉图源切换：高德 GCJ-02 / 腾讯 GCJ-02 / 百度 BD-09 / OpenStreetMap）、WGS-84 与 GCJ-02 / BD-09 自动纠偏转换；搜索支持高德、腾讯、百度 WebService（在「引擎」页填写自定义 Key 后启用）及免费的 OpenStreetMap Nominatim（未填写任何 Key 时自动回退，客户端自动限速 ≤1 req/s）。
+
+  * **Google Maps Platform（可选）**：选择 Google Roadmap 图源时使用 Map Tiles API，地点搜索使用 Places SDK for Android（New）的 Text Search。Google 返回的坐标按 WGS-84 使用，不经过国内坐标系转换。Google 瓦片只保留在内存中，并显示 Google 要求的 Logo 与动态归因信息。
 
   * **悬浮摇杆**：支持透明度与尺寸调节、折叠胶囊态，实时调节移动方向、速度与朝向。
 
@@ -83,6 +85,10 @@
    * 在 **应用** 页勾选需要伪装的目标应用（可点击设置独立坐标）；
 
    * 在 **轨迹** 页规划路线，在 **引擎** 页查看实时进程状态、执行热重载、开关基站 / Wi-Fi / GNSS / 融合定位穿透等系统级反纠偏开关，并设置默认搜索源与高德 / 腾讯 / 百度地图 Key（Key 仅保存在本机）。
+
+   * 如需使用 Google Maps Platform，在 Google Cloud 项目中启用 **Map Tiles API** 和 **Places API（New）**，并在「引擎」页填写 Google 地图 Key 与 Google Places Key。两个字段可以分别填写，也可以启用共用 Key。请求需要 Google Cloud 结算账号，Key 不随 APK 打包，AeroLoc 不会将其上传或写入配置导出。
+
+   * 建议为 Map Tiles API Key 限制到 Map Tiles API，并为 Places Key 使用 Android 应用限制（包名 `io.github.tomorisuki2333.fakelocation` 与签名证书 SHA-1）。Google 图源必须保留 SDK 返回的动态归因和 Google Maps Logo，Google 瓦片不用于离线下载或长期缓存。设备需要可用的 Google Play services 才能使用 Places SDK。
 
 
 ## 从源码构建
@@ -124,7 +130,7 @@ keyPassword=your-key-password
 
 * `SYSTEM_ALERT_WINDOW` / `FOREGROUND_SERVICE_SPECIAL_USE` / `POST_NOTIFICATIONS`：仅在手动开启悬浮摇杆时使用。
 
-* `INTERNET` / `ACCESS_NETWORK_STATE`：仅用于地图选点器加载高德 / 腾讯 / 百度 / OpenStreetMap 瓦片及高德 / 腾讯 / 百度 / Nominatim 地点搜索。
+* `INTERNET` / `ACCESS_NETWORK_STATE`：仅用于地图选点器加载高德 / 腾讯 / 百度 / OpenStreetMap / Google Roadmap 瓦片及高德 / 腾讯 / 百度 / Nominatim / Google Places 地点搜索。Google Places 还需要设备上的 Google Play services。
 
 * `ACCESS_FINE_LOCATION` / `ACCESS_COARSE_LOCATION`：仅在手动点击地图下方「真实位置」按钮时单次读取本机真实位置，不上传个人信息
 
@@ -132,7 +138,9 @@ keyPassword=your-key-password
 
 * [libxposed/api](https://github.com/libxposed/api) & [libxposed/service](https://github.com/libxposed/service) — 现代 Xposed API 102 与热重载基础设施
 
-* [COUI-Kit](https://github.com/ItosEO/COUI-Kit) — 原生 ColorOS 风格 Compose 组件库
+
+* [Google Maps Platform](https://developers.google.com/maps) — 可选的 Map Tiles API Roadmap 图源与 Places SDK for Android（New）地点搜索。Google 服务按其服务条款、归因要求和计费规则使用。
+
 
 * OpenStreetMap / 高德地图瓦片 / 腾讯地图瓦片 / 百度地图瓦片 / Nominatim / 高德、腾讯与百度 WebService 搜索
 

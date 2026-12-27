@@ -39,6 +39,8 @@ object ConfigPacketCodec {
         obj.put("blockWifiScan", safe.blockWifiScan)
         obj.put("blockNmea", safe.blockNmea)
         obj.put("spoofSystemNlp", safe.spoofSystemNlp)
+        obj.put("pixelCameraRealGps", safe.pixelCameraRealGps)
+        obj.put("pixelCameraWifiAssist", safe.pixelCameraWifiAssist)
         if (safe.nlpBypassUntilMs > 0L) {
             obj.put("nlpBypassUntilMs", safe.nlpBypassUntilMs)
         }
@@ -134,6 +136,8 @@ object ConfigPacketCodec {
                 blockWifiScan = obj.optBoolean("blockWifiScan", true),
                 blockNmea = obj.optBoolean("blockNmea", true),
                 spoofSystemNlp = obj.optBoolean("spoofSystemNlp", true),
+                pixelCameraRealGps = obj.optBoolean("pixelCameraRealGps", false),
+                pixelCameraWifiAssist = obj.optBoolean("pixelCameraWifiAssist", false),
                 nlpBypassUntilMs = obj.optLong("nlpBypassUntilMs", 0L).coerceAtLeast(0L),
                 appOverrides = overrides
             )

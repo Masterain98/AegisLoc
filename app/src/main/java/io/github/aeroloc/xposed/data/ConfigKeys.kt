@@ -25,6 +25,8 @@ object ConfigKeys {
     const val KEY_BLOCK_WIFI_SCAN = "block_wifi_scan"
     const val KEY_BLOCK_NMEA = "block_nmea"
     const val KEY_SPOOF_SYSTEM_NLP = "spoof_system_nlp"
+    const val KEY_PIXEL_CAMERA_REAL_GPS = "pixel_camera_real_gps"
+    const val KEY_PIXEL_CAMERA_WIFI_ASSIST = "pixel_camera_wifi_assist"
     const val KEY_APP_OVERRIDE_PREFIX = "app_override_"
 
     // Local UI-only keys

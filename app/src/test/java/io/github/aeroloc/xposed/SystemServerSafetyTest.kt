@@ -2,6 +2,8 @@ package io.github.aeroloc.xposed
 
 import android.location.Location
 import io.github.aeroloc.xposed.data.ConfigPacketCodec
+import io.github.aeroloc.xposed.hook.GnssNmea
+import io.github.aeroloc.xposed.hook.HookConfigSnapshot
 import io.github.aeroloc.xposed.hook.HookConfigState
 import io.github.aeroloc.xposed.hook.HookReturnGuards
 import io.github.aeroloc.xposed.hook.SystemServerHooks
@@ -95,6 +97,8 @@ class SystemServerSafetyTest {
             revision = 25L,
             updatedAt = 5000L,
             enabled = true,
+            pixelCameraRealGps = true,
+            pixelCameraWifiAssist = true,
             latitude = 31.2397,
             longitude = 121.4998,
             targetPackages = setOf("com.target.app")
@@ -118,6 +122,56 @@ class SystemServerSafetyTest {
         newState.clearSoftRebootFuse()
         assertFalse(newState.isSoftRebootFuseTripped)
         assertTrue(newState.snapshot.enabled)
+        assertTrue(newState.snapshot.pixelCameraRealGps)
+        assertTrue(newState.snapshot.usesPixelCameraWifi())
+    }
+
+    @Test
+    fun pixelCameraGps_reroutesOnlyTheCameraAndKeepsGmsTargeted() {
+        val camera = "com.google.android.GoogleCamera"
+        val gms = "com.google.android.gms"
+        val config = HookConfigSnapshot(
+            enabled = true,
+            pixelCameraRealGps = true,
+            pixelCameraWifiAssist = true,
+            targetPackages = setOf(camera, "com.example.maps")
+        )
+
+        assertFalse(config.isTarget(camera))
+        assertTrue(config.isTarget(gms))
+        assertTrue(config.copy(spoofSystemNlp = false, targetPackages = setOf(gms)).isTarget(gms))
+        assertTrue(config.copy(pixelCameraRealGps = false).isTarget(camera))
+        assertTrue(config.usesPixelCameraWifi())
+        assertFalse(config.copy(pixelCameraWifiAssist = false).usesPixelCameraWifi())
+        assertFalse(config.copy(pixelCameraRealGps = false).usesPixelCameraWifi())
+        assertFalse(config.copy(enabled = false).usesPixelCameraWifi())
+
+        for (provider in listOf("network", "fused", "passive")) {
+            assertTrue(SystemServerHooks.shouldRoutePixelCameraToGps(config, camera, provider))
+        }
+        assertFalse(SystemServerHooks.shouldRoutePixelCameraToGps(config, camera, "gps"))
+        assertFalse(SystemServerHooks.shouldRoutePixelCameraToGps(config, camera, "unknown"))
+        assertFalse(SystemServerHooks.shouldRoutePixelCameraToGps(config, gms, "network"))
+        assertFalse(SystemServerHooks.shouldRoutePixelCameraToGps(config, "com.example.maps", "network"))
+        assertFalse(SystemServerHooks.shouldRoutePixelCameraToGps(config.copy(enabled = false), camera, "network"))
+        assertFalse(SystemServerHooks.shouldRoutePixelCameraToGps(config.copy(pixelCameraRealGps = false), camera, "network"))
+    }
+
+    @Test
+    fun pixelCameraMetadata_readsValidNmeaAndRejectsInvalidFixes() {
+        val report = "\$GNGGA,001043.00,4404.14036,N,12118.85961,W,1,12,0.98,1113.0,M,-21.3,M*47\r\n"
+        val fix = GnssNmea.parseFix(report)!!
+        assertEquals(44.069006, fix.latitude, 1e-6)
+        assertEquals(-121.314327, fix.longitude, 1e-6)
+        assertEquals(1091.7, fix.altitude!!, 1e-6)
+        assertNull(GnssNmea.parseFix(report.replace("*47", "*00")))
+        assertNull(GnssNmea.parseFix("\$GNGGA,001043,4404.14,N,12118.86,W,0"))
+        assertNull(GnssNmea.parseFix("\$GNGGA,001043,4404.14,N,12118.86,W,6"))
+        assertNull(GnssNmea.parseFix("\$GNGGA,001043,4460.15,N,12118.86,W,1"))
+        assertNull(GnssNmea.parseFix("\$GNRMC,001043,V,4404.14,N,12118.86,W"))
+        assertNull(GnssNmea.parseFix("\$GNRMC,001043,A,4404.14,N,12118.86,W,,,241226,,,S"))
+        assertNotNull(GnssNmea.parseFix("\$GNRMC,001043,A,4404.14,N,12118.86,W,,,241226,,,A"))
+        assertNotNull(GnssNmea.parseFix("\$GNGNS,001043,4404.14,N,12118.86,W,AN,12,0.98,1113.0,-21.3"))
     }
 
     @Test

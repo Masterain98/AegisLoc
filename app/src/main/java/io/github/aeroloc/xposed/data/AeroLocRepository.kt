@@ -814,6 +814,8 @@ object AeroLocRepository {
                 blockWifiScan = prefs.getBoolean(ConfigKeys.KEY_BLOCK_WIFI_SCAN, true),
                 blockNmea = prefs.getBoolean(ConfigKeys.KEY_BLOCK_NMEA, true),
                 spoofSystemNlp = prefs.getBoolean(ConfigKeys.KEY_SPOOF_SYSTEM_NLP, true),
+                pixelCameraRealGps = prefs.getBoolean(ConfigKeys.KEY_PIXEL_CAMERA_REAL_GPS, false),
+                pixelCameraWifiAssist = prefs.getBoolean(ConfigKeys.KEY_PIXEL_CAMERA_WIFI_ASSIST, false),
                 appOverrides = overrides
             )
         )

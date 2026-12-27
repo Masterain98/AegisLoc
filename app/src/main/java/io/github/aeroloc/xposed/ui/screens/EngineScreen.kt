@@ -23,6 +23,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -30,6 +31,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.itos.coui.button.Button as CouiButton
 import com.itos.coui.button.CouiButtonStyle
+import com.itos.coui.dialog.CouiDialogAction
+import com.itos.coui.dialog.Dialog as CouiDialog
 import com.itos.coui.layout.CouiPageDefaults
 import com.itos.coui.layout.Divider as CouiDivider
 import com.itos.coui.layout.Group as CouiGroup
@@ -66,6 +69,7 @@ fun EngineScreen(
     var amapKeyDraft by remember { mutableStateOf(amapApiKey) }
     var tencentKeyDraft by remember { mutableStateOf(tencentApiKey) }
     var baiduKeyDraft by remember { mutableStateOf(baiduApiKey) }
+    var showWifiConsent by rememberSaveable { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -349,6 +353,48 @@ fun EngineScreen(
                     )
                 }
             )
+            CouiDivider()
+            CouiItem(
+                title = { Text("Pixel 相机使用真实定位", color = pageColors.title) },
+                summary = {
+                    Text(
+                        "支持 Pixel 相机 11.3.038.1034874806.21。请在 LSPosed 勾选 Pixel 相机，切换后重开相机。",
+                        color = pageColors.summary
+                    )
+                },
+                trailing = {
+                    CouiSwitch(
+                        checked = config.pixelCameraRealGps,
+                        onCheckedChange = { checked ->
+                            AeroLocRepository.updateConfig { it.copy(pixelCameraRealGps = checked) }
+                        }
+                    )
+                }
+            )
+            if (config.pixelCameraRealGps) {
+                CouiDivider()
+                CouiItem(
+                    title = { Text("Wi-Fi 辅助定位", color = pageColors.title) },
+                    summary = {
+                        Text(
+                            "在室内和室外查询 BeaconDB。误差半径在 100 米以内的 Wi-Fi 估算可用于照片。",
+                            color = pageColors.summary
+                        )
+                    },
+                    trailing = {
+                        CouiSwitch(
+                            checked = config.pixelCameraWifiAssist,
+                            onCheckedChange = { checked ->
+                                if (checked) {
+                                    showWifiConsent = true
+                                } else {
+                                    AeroLocRepository.updateConfig { it.copy(pixelCameraWifiAssist = false) }
+                                }
+                            }
+                        )
+                    }
+                )
+            }
         }
 
         // 4. Search Provider & Custom API Keys
@@ -471,4 +517,19 @@ fun EngineScreen(
             )
         }
     }
+
+    CouiDialog(
+        visible = showWifiConsent,
+        onDismissRequest = { showWifiConsent = false },
+        title = "启用 Wi-Fi 辅助定位",
+        message = "相机在前台且开启保存位置信息时，AeroLoc 会将附近 Wi-Fi 接入点的标识和信号强度发送给 BeaconDB，以估算室内或室外的位置。",
+        confirmAction = CouiDialogAction(
+            text = "同意并启用",
+            onClick = {
+                AeroLocRepository.updateConfig { it.copy(pixelCameraWifiAssist = it.pixelCameraRealGps) }
+                showWifiConsent = false
+            }
+        ),
+        dismissAction = CouiDialogAction(text = "取消", onClick = { showWifiConsent = false })
+    )
 }

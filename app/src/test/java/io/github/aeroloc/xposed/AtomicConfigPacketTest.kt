@@ -32,6 +32,8 @@ class AtomicConfigPacketTest {
             blockWifiScan = false,
             blockNmea = false,
             spoofSystemNlp = false,
+            pixelCameraRealGps = true,
+            pixelCameraWifiAssist = true,
             appOverrides = mapOf(
                 "com.example.maps" to AppOverride("com.example.maps", 31.2397, 121.4998, 12.0)
             )
@@ -55,6 +57,8 @@ class AtomicConfigPacketTest {
         assertEquals(original.blockWifiScan, decoded.blockWifiScan)
         assertEquals(original.blockNmea, decoded.blockNmea)
         assertEquals(original.spoofSystemNlp, decoded.spoofSystemNlp)
+        assertEquals(original.pixelCameraRealGps, decoded.pixelCameraRealGps)
+        assertEquals(original.pixelCameraWifiAssist, decoded.pixelCameraWifiAssist)
         assertEquals(original.appOverrides, decoded.appOverrides)
     }
 
@@ -74,6 +78,8 @@ class AtomicConfigPacketTest {
         assertNotNull(decoded)
         assertTrue(decoded!!.blockWifiScan)
         assertTrue(decoded.spoofSystemNlp)
+        assertFalse(decoded.pixelCameraRealGps)
+        assertFalse(decoded.pixelCameraWifiAssist)
     }
 
     @Test
@@ -129,7 +135,9 @@ class AtomicConfigPacketTest {
             longitude = 116.4074,
             altitude = 43.5,
             targetPackages = setOf("com.target.app"),
-            spoofSystemNlp = true
+            spoofSystemNlp = true,
+            pixelCameraRealGps = true,
+            pixelCameraWifiAssist = true
         )
         assertTrue(state.applyConfigSnapshotJson(ConfigPacketCodec.encodeConfigSnapshot(snap10)))
         assertEquals(10L, state.snapshot.revision)
@@ -158,6 +166,8 @@ class AtomicConfigPacketTest {
         assertEquals(88.0f, after11.bearing, 1e-4f)
         assertTrue(after11.isTarget("com.target.app"))
         assertTrue(after11.isTarget("com.google.android.gms"))
+        assertTrue(after11.pixelCameraRealGps)
+        assertTrue(after11.pixelCameraWifiAssist)
 
         // Stale packet (rev=9) MUST be rejected without mutating snapshot
         val stale9 = snap10.copy(revision = 9L, latitude = 10.0, longitude = 20.0)

@@ -1,21 +1,40 @@
-# Keystores and signing secrets (NEVER commit)
+# Local configuration and signing secrets
+local.properties
+keystore.properties
 *.jks
 *.keystore
-keystore.properties
 
-# Local environment
-local.properties
-
-# Gradle and build outputs
+# Gradle caches and generated build output
 .gradle/
-build/
-app/build/
 .kotlin/
+**/build/
+out/
 
-# IDE files
-.idea/
-*.iml
-.DS_Store
+# Android artifacts and native build output
+*.apk
+*.aab
+*.ap_
 captures/
 .externalNativeBuild/
 .cxx/
+.navigation/
+
+# IDE metadata
+.idea/
+*.iml
+*.ipr
+*.iws
+.classpath
+.project
+.settings/
+
+# Debug and generated files
+*.hprof
+*.log
+
+# Operating-system files
+.DS_Store
+Thumbs.db
+
+# Local workspace attachments
+.codex-attachments/

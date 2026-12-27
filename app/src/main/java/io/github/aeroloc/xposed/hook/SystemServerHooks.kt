@@ -2,6 +2,7 @@ package io.github.aeroloc.xposed.hook
 
 import android.content.Context
 import android.location.Location
+import android.location.LocationManager
 import android.os.Binder
 import android.os.Handler
 import android.os.HandlerThread
@@ -67,8 +68,9 @@ object SystemServerHooks {
         "registerLocationRequest"
     )
 
-    private val LMS_DEOPTIMIZE_METHODS = setOf(
-        "registerLocationListener"
+    private val LMS_LOCATION_REGISTRATION_METHODS = setOf(
+        "registerLocationListener",
+        "registerLocationPendingIntent"
     )
 
     private data class MethodKey(
@@ -216,7 +218,7 @@ object SystemServerHooks {
         )
         if (lmsClass != null) {
             safeDeclaredMethods(lmsClass)
-                .filter { !Modifier.isAbstract(it.modifiers) && it.name in LMS_DEOPTIMIZE_METHODS }
+                .filter { !Modifier.isAbstract(it.modifiers) && it.name in LMS_LOCATION_REGISTRATION_METHODS }
                 .forEach { targets.add(it) }
         }
 
@@ -1181,6 +1183,20 @@ object SystemServerHooks {
         }
 
         val lmsDeclaredMethods = safeDeclaredMethods(lmsClass)
+        val registrationMethods = lmsDeclaredMethods.filter {
+            it.name in LMS_LOCATION_REGISTRATION_METHODS &&
+                !Modifier.isAbstract(it.modifiers) && it.parameterTypes.firstOrNull() == String::class.java
+        }
+        if (registrationMethods.isEmpty()) metrics.skipped++
+        registrationMethods.forEach { method ->
+            val packageIndex = resolveKnownPackageParamIndex(method, skipFirstStringIfProvider = true)
+            specs.add(HookSpec(hookIdFor(method), method, XposedInterface.Hooker { chain ->
+                val args = pixelCameraGpsArgs(chain, configState.snapshot, packageIndex)
+                if (args != null) chain.proceed(args) else chain.proceed()
+            }))
+            metrics.installed++
+        }
+
         val getLastMethods = lmsDeclaredMethods
             .filter {
                 it.name == "getLastLocation" &&
@@ -1194,6 +1210,9 @@ object SystemServerHooks {
                 val cfg = configState.snapshot
                 if (!cfg.enabled) return@Hooker chain.proceed()
 
+                if (method.parameterTypes.firstOrNull() == String::class.java) {
+                    pixelCameraGpsArgs(chain, cfg, knownPkgIdx)?.let { return@Hooker chain.proceed(it) }
+                }
                 val callerPkg = extractPackageNameFromArgs(chain.thisObject, chain.args, cfg, knownPkgIdx)
                 if (cfg.isTarget(callerPkg)) {
                     val providerArg = chain.args.firstOrNull { it is String && it in KNOWN_PROVIDERS } as? String
@@ -1215,6 +1234,9 @@ object SystemServerHooks {
                 val cfg = configState.snapshot
                 if (!cfg.enabled) return@Hooker chain.proceed()
 
+                if (method.parameterTypes.firstOrNull() == String::class.java) {
+                    pixelCameraGpsArgs(chain, cfg, knownPkgIdx)?.let { return@Hooker chain.proceed(it) }
+                }
                 val callerPkg = extractPackageNameFromArgs(chain.thisObject, chain.args, cfg, knownPkgIdx)
                 if (cfg.isTarget(callerPkg)) {
                     val providerArg = chain.args.firstOrNull { it is String && it in KNOWN_PROVIDERS } as? String
@@ -1236,6 +1258,32 @@ object SystemServerHooks {
             }))
             metrics.installed++
         }
+    }
+
+    internal fun shouldRoutePixelCameraToGps(
+        config: HookConfigSnapshot,
+        packageName: String?,
+        provider: String?
+    ): Boolean = config.usesPixelCameraGps(packageName) &&
+        provider != null && provider != LocationManager.GPS_PROVIDER && provider in KNOWN_PROVIDERS
+
+    private fun pixelCameraGpsArgs(
+        chain: XposedInterface.Chain,
+        config: HookConfigSnapshot,
+        packageIndex: Int
+    ): Array<Any?>? {
+        val packageName = chain.args.getOrNull(packageIndex) as? String
+        val provider = chain.args.firstOrNull() as? String
+        if (!shouldRoutePixelCameraToGps(config, packageName, provider)) return null
+
+        // Route direct camera calls only. GMS may share its requests and results across clients.
+        val callerPackages = getPackagesForUid(chain.thisObject, Binder.getCallingUid())
+        if (callerPackages?.contains(HookConfigSnapshot.PIXEL_CAMERA_PACKAGE) != true) return null
+
+        // Keep normal Android permission checks, cancellation and callback handling.
+        val args = chain.args.toTypedArray()
+        args[0] = LocationManager.GPS_PROVIDER
+        return args
     }
 
     private fun collectGnssHooks(

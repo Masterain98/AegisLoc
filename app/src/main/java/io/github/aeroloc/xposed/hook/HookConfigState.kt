@@ -28,11 +28,14 @@ data class HookConfigSnapshot(
     val blockWifiScan: Boolean = true,
     val blockNmea: Boolean = true,
     val spoofSystemNlp: Boolean = true,
+    val pixelCameraRealGps: Boolean = false,
+    val pixelCameraWifiAssist: Boolean = false,
     val nlpBypassUntilMs: Long = 0L,
     val appOverrides: Map<String, OverrideCoord> = emptyMap()
 ) {
     companion object {
         const val SELF_PACKAGE: String = BuildConfig.APPLICATION_ID
+        internal const val PIXEL_CAMERA_PACKAGE = "com.google.android.GoogleCamera"
 
         val SYSTEM_NLP_PACKAGES: Set<String> = setOf(
             "com.google.android.gms",
@@ -55,8 +58,15 @@ data class HookConfigSnapshot(
 
     fun isTarget(packageName: String?): Boolean = isTargetAt(packageName, System.currentTimeMillis())
 
+    internal fun usesPixelCameraGps(packageName: String?): Boolean =
+        enabled && pixelCameraRealGps && packageName == PIXEL_CAMERA_PACKAGE
+
+    internal fun usesPixelCameraWifi(): Boolean =
+        pixelCameraWifiAssist && usesPixelCameraGps(PIXEL_CAMERA_PACKAGE)
+
     internal fun isTargetAt(packageName: String?, nowMs: Long): Boolean {
         if (!enabled || packageName.isNullOrEmpty() || packageName == SELF_PACKAGE) return false
+        if (usesPixelCameraGps(packageName)) return false
         if (targetPackages.contains(packageName)) return true
         return isSystemNlpSpoofingActive(nowMs) &&
             targetPackages.isNotEmpty() &&
@@ -192,6 +202,8 @@ class HookConfigState {
                 blockWifiScan = prefs.getBoolean(ConfigKeys.KEY_BLOCK_WIFI_SCAN, true),
                 blockNmea = prefs.getBoolean(ConfigKeys.KEY_BLOCK_NMEA, true),
                 spoofSystemNlp = prefs.getBoolean(ConfigKeys.KEY_SPOOF_SYSTEM_NLP, true),
+                pixelCameraRealGps = prefs.getBoolean(ConfigKeys.KEY_PIXEL_CAMERA_REAL_GPS, false),
+                pixelCameraWifiAssist = prefs.getBoolean(ConfigKeys.KEY_PIXEL_CAMERA_WIFI_ASSIST, false),
                 appOverrides = overrides
             )
             publishSnapshotLocked()
@@ -266,6 +278,12 @@ class HookConfigState {
                 key == ConfigKeys.KEY_SPOOF_SYSTEM_NLP -> cur.copy(
                     spoofSystemNlp = prefs.getBoolean(ConfigKeys.KEY_SPOOF_SYSTEM_NLP, cur.spoofSystemNlp)
                 )
+                key == ConfigKeys.KEY_PIXEL_CAMERA_REAL_GPS -> cur.copy(
+                    pixelCameraRealGps = prefs.getBoolean(ConfigKeys.KEY_PIXEL_CAMERA_REAL_GPS, cur.pixelCameraRealGps)
+                )
+                key == ConfigKeys.KEY_PIXEL_CAMERA_WIFI_ASSIST -> cur.copy(
+                    pixelCameraWifiAssist = prefs.getBoolean(ConfigKeys.KEY_PIXEL_CAMERA_WIFI_ASSIST, cur.pixelCameraWifiAssist)
+                )
                 key.startsWith(ConfigKeys.KEY_APP_OVERRIDE_PREFIX) -> {
                     val pkg = key.removePrefix(ConfigKeys.KEY_APP_OVERRIDE_PREFIX)
                     val raw = prefs.getString(key, null)
@@ -329,6 +347,8 @@ class HookConfigState {
             blockWifiScan = parsed.blockWifiScan,
             blockNmea = parsed.blockNmea,
             spoofSystemNlp = parsed.spoofSystemNlp,
+            pixelCameraRealGps = parsed.pixelCameraRealGps,
+            pixelCameraWifiAssist = parsed.pixelCameraWifiAssist,
             nlpBypassUntilMs = parsed.nlpBypassUntilMs,
             appOverrides = overrides
         )
@@ -392,6 +412,8 @@ class HookConfigState {
             out["cfg_wifi"] = s.blockWifiScan
             out["cfg_nmea"] = s.blockNmea
             out["cfg_spoof_nlp"] = s.spoofSystemNlp
+            out["cfg_pixel_camera_real_gps"] = s.pixelCameraRealGps
+            out["cfg_pixel_camera_wifi_assist"] = s.pixelCameraWifiAssist
             out["cfg_nlp_bypass_until"] = s.nlpBypassUntilMs
             out["cfg_fuse_tripped_rev"] = fuseTrippedAtRevision
             val serializedOverrides = HashMap<String, String>()
@@ -432,6 +454,8 @@ class HookConfigState {
                 blockWifiScan = saved["cfg_wifi"] as? Boolean ?: true,
                 blockNmea = saved["cfg_nmea"] as? Boolean ?: true,
                 spoofSystemNlp = saved["cfg_spoof_nlp"] as? Boolean ?: true,
+                pixelCameraRealGps = saved["cfg_pixel_camera_real_gps"] as? Boolean ?: false,
+                pixelCameraWifiAssist = saved["cfg_pixel_camera_wifi_assist"] as? Boolean ?: false,
                 nlpBypassUntilMs = (saved["cfg_nlp_bypass_until"] as? Long)?.coerceAtLeast(0L) ?: 0L,
                 appOverrides = parsedOverrides
             )

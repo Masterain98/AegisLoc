@@ -25,6 +25,7 @@ class AeroLocModule : XposedModule() {
         private const val STATE_IS_SYSTEM_SERVER = "is_system_server"
         private const val STATE_SYSTEM_CL = "system_class_loader"
         private const val STATE_PHONE_CL = "phone_class_loader"
+        private const val STATE_PIXEL_CAMERA_CL = "pixel_camera_class_loader"
         private const val STATE_LPM_INSTANCES = "lpm_instances"
         private const val COLD_START_WATCHDOG_DELAY_MS = 6000L
         private const val MAX_STARTUP_CHECKS = 5
@@ -33,6 +34,9 @@ class AeroLocModule : XposedModule() {
     private val configState = HookConfigState()
     private val preferences = HookPreferences(configState) { key, error ->
         if (error == null) {
+            if (isPixelCameraProcess()) {
+                PixelCameraHooks.onConfigChanged(configState.snapshot)
+            }
             logConfigSummary("change:$key")
         } else {
             log(Log.WARN, TAG, "Failed to apply remote preference key=$key: ${error.message}")
@@ -61,6 +65,9 @@ class AeroLocModule : XposedModule() {
 
     @Volatile
     private var phoneClassLoader: ClassLoader? = null
+
+    @Volatile
+    private var pixelCameraClassLoader: ClassLoader? = null
 
     private var lateStartAtMs: Long? = null
     private val systemReady: Boolean get() = systemHooksInstalled && preferences.connected
@@ -194,6 +201,16 @@ class AeroLocModule : XposedModule() {
                 log(priority, tag, msg)
             }
             installSpecs(specs, existingHandles = emptyMap())
+        } else if (param.packageName == HookConfigSnapshot.PIXEL_CAMERA_PACKAGE &&
+            isPixelCameraProcess() && pixelCameraClassLoader == null
+        ) {
+            pixelCameraClassLoader = param.classLoader
+            val specs = PixelCameraHooks.buildSpecs(param.classLoader, configState, { !moduleRetired }) { priority, tag, msg ->
+                log(priority, tag, msg)
+            }
+            log(Log.INFO, TAG, "Pixel Camera photo metadata hooks resolved: ${specs.size}")
+            installSpecs(specs, existingHandles = emptyMap())
+            deoptimizePixelCamera(specs, param.classLoader)
         }
     }
 
@@ -216,12 +233,15 @@ class AeroLocModule : XposedModule() {
         SystemServerHooks.shutdown()
         PhoneHooks.shutdown()
         preferences.close()
+        if (isPixelCameraProcess()) PixelCameraHooks.stopGps()
 
         val savedState = HashMap<String, Any?>()
         savedState[STATE_PROCESS_NAME] = processName
         savedState[STATE_IS_SYSTEM_SERVER] = isSystemServerProcess
         savedState[STATE_SYSTEM_CL] = systemClassLoader
         savedState[STATE_PHONE_CL] = phoneClassLoader
+        savedState[STATE_PIXEL_CAMERA_CL] = pixelCameraClassLoader
+        if (isPixelCameraProcess()) PixelCameraHooks.writeWifiRateLimits(savedState)
         if (lpmRefs.isNotEmpty()) {
             savedState[STATE_LPM_INSTANCES] = lpmRefs
         }
@@ -232,6 +252,7 @@ class AeroLocModule : XposedModule() {
         activeHandles.clear()
         systemClassLoader = null
         phoneClassLoader = null
+        pixelCameraClassLoader = null
         return true
     }
 
@@ -250,7 +271,9 @@ class AeroLocModule : XposedModule() {
         if (saved != null) {
             systemClassLoader = saved[STATE_SYSTEM_CL] as? ClassLoader
             phoneClassLoader = saved[STATE_PHONE_CL] as? ClassLoader
+            pixelCameraClassLoader = saved[STATE_PIXEL_CAMERA_CL] as? ClassLoader
             configState.restoreFromNeutralMap(saved)
+            if (isPixelCameraProcess()) PixelCameraHooks.restoreWifiRateLimits(saved)
         }
         if (configState.isSoftRebootFuseTripped) {
             configState.clearSoftRebootFuse()
@@ -266,6 +289,9 @@ class AeroLocModule : XposedModule() {
         if (processName == "com.android.phone" && phoneClassLoader == null) {
             phoneClassLoader = fallbackCl
             log(Log.WARN, TAG, "Recovered fallback phoneClassLoader during hot reload")
+        }
+        if (isPixelCameraProcess() && pixelCameraClassLoader == null) {
+            pixelCameraClassLoader = fallbackCl
         }
 
         attachRemotePreferences()
@@ -293,6 +319,12 @@ class AeroLocModule : XposedModule() {
                 }
             )
         }
+        val cameraSpecs = pixelCameraClassLoader?.let { classLoader ->
+            PixelCameraHooks.buildSpecs(classLoader, configState, { !moduleRetired }) { priority, tag, msg ->
+                log(priority, tag, msg)
+            }
+        }.orEmpty()
+        desiredSpecs.addAll(cameraSpecs)
 
         val oldById = HashMap<String, XposedInterface.HookHandle>()
         for (oldHandle in param.oldHookHandles) {
@@ -305,6 +337,7 @@ class AeroLocModule : XposedModule() {
         }
 
         installSpecs(desiredSpecs, existingHandles = oldById)
+        pixelCameraClassLoader?.let { deoptimizePixelCamera(cameraSpecs, it) }
 
         val desiredIds = desiredSpecs.mapTo(HashSet()) { it.id }
         var unhookedCount = 0
@@ -336,6 +369,11 @@ class AeroLocModule : XposedModule() {
         )
     }
 
+    private fun deoptimizePixelCamera(specs: List<HookSpec>, classLoader: ClassLoader) {
+        if (specs.isEmpty()) return
+        deoptimizeTargets(specs.map { it.executable } + PixelCameraHooks.collectCaptureCallers(classLoader))
+    }
+
     private fun deoptimizeTargets(targets: List<Executable>) {
         if (targets.isEmpty()) return
         var succeeded = 0
@@ -352,7 +390,7 @@ class AeroLocModule : XposedModule() {
                 )
             }
         }
-        log(Log.INFO, TAG, "Deoptimized $succeeded/${targets.size} framework methods")
+        log(Log.INFO, TAG, "Deoptimized $succeeded/${targets.size} methods")
     }
 
     private fun installSpecs(
@@ -405,7 +443,8 @@ class AeroLocModule : XposedModule() {
             "Config[$trigger]: enabled=${s.enabled}, targets=${s.targetPackages.size}, " +
                 "suspended=${configState.isSoftRebootFuseTripped}, " +
                 "blockCell=${s.blockCellInfo}, blockWifi=${s.blockWifiScan}, " +
-                "spoofSystemNlp=${s.spoofSystemNlp}, rev=${s.revision}"
+                "spoofSystemNlp=${s.spoofSystemNlp}, pixelCameraRealGps=${s.pixelCameraRealGps}, " +
+                "pixelCameraWifiAssist=${s.pixelCameraWifiAssist}, rev=${s.revision}"
         )
     }
 
@@ -423,9 +462,17 @@ class AeroLocModule : XposedModule() {
             if (configState.isSoftRebootFuseTripped) {
                 log(Log.WARN, TAG, "软重启保护已暂停定位，请在 AeroLoc 内切换开关或手动热重载系统框架。")
             }
+            if (isPixelCameraProcess()) {
+                PixelCameraHooks.onConfigChanged(configState.snapshot)
+            }
             logConfigSummary("init:$processName")
         }.onFailure { err ->
             log(Log.WARN, TAG, "RemotePreferences unavailable: ${err.message}")
         }
+    }
+
+    private fun isPixelCameraProcess(): Boolean {
+        val cameraPackage = HookConfigSnapshot.PIXEL_CAMERA_PACKAGE
+        return processName == cameraPackage || processName.startsWith("$cameraPackage:")
     }
 }

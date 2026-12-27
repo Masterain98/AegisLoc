@@ -13,14 +13,14 @@
 <img src="https://img.shields.io/badge/UI-COUI--Kit%2017-007AFF" alt="COUI-Kit"/>
 </p>
 
-**AeroLoc** 是一款专为现代 **libxposed API 102** 打造的 Android 框架层虚拟定位模块。与传统直接向目标 App 注入代码的方案不同，AeroLoc 仅在 `system_server` 与 `com.android.phone` 中完成定位拦截与反纠偏，**不向任何第三方目标应用注入代码**，在不宽容SEliunx的同时，支持按应用分流、独立坐标覆盖、悬浮摇杆、轨迹模拟并支持热重载。最重要的是承诺免费，无任何付费选项😋😋
+**AeroLoc** 是一款专为现代 **libxposed API 102** 打造的 Android 框架层虚拟定位模块。常规定位拦截与反纠偏在 `system_server` 与 `com.android.phone` 中完成，支持按应用分流、独立坐标覆盖、悬浮摇杆、轨迹模拟和热重载。最重要的是承诺免费，无任何付费选项😋😋
 我们可能会删库跑路，但是绝对不会变质😋
 
 ## 核心特性
 
-* **零注入第三方应用（Framework-Only）**
+* **系统框架层分应用定位**
 
-  * 仅挂载于 `system`（系统框架 `system_server`）与 `com.android.phone`（电话服务），不在 LSPosed 中勾选目标 App，规避应用内 Xposed 检测。
+  * 常规虚拟定位使用 `system`（系统框架 `system_server`）与 `com.android.phone`（电话服务）作用域。
 
   * 基于 `CallerIdentity` 与 `Binder.getCallingUid()` 在系统服务侧实现精细的 **Per-App 分应用伪装** 与 **单应用独立坐标覆盖**。
  
@@ -71,7 +71,8 @@
 
    * 勾选 **电话服务 (`com.android.phone`)** （用于基站反纠偏）
 
-   *  **无需勾选**任何第三方目标应用
+   * 如需让 Pixel 相机 **11.3.038.1034874806.21** 保存真实位置，额外勾选 **Pixel 相机 (`com.google.android.GoogleCamera`)**。在 AeroLoc 的「引擎」页开启「Pixel 相机使用真实定位」，再强行停止并重新打开相机。Google Play 服务继续按 AeroLoc 中的配置获取虚拟定位。
+   * 可在同一页开启「Wi-Fi 辅助定位」。相机在前台且开启「保存位置信息」时，AeroLoc 会在室内和室外向 BeaconDB 查询附近 Wi-Fi 接入点的标识和信号强度。仅采用误差半径在 100 米以内的 Wi-Fi 结果。有卫星坐标时，只有两种位置相符且 Wi-Fi 的误差半径至少小 20% 才会切换到 Wi-Fi。两种来源都不可用时照片留空。 [BeaconDB 隐私说明](https://beacondb.net/privacy/)
 
 4. 首次启用后**重启设备**（后续升级可热重载，无需重启）。
 

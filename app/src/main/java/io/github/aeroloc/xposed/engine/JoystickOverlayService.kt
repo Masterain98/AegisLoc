@@ -287,7 +287,7 @@ class JoystickOverlayService : Service() {
             gravity = Gravity.CENTER_HORIZONTAL
         }
 
-        // Frosted Obsidian instrument panel background (#E6141716 + #29FFFFFF hairline rim)
+        // dark translucent instrument panel background (#E6141716 + #29FFFFFF hairline rim)
         val glassBg = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = dp(22f).toFloat()
@@ -379,7 +379,7 @@ class JoystickOverlayService : Service() {
         expandedContainer.addView(padView)
         expandedContainer.addView(controlsRow)
 
-        // Collapsed Frosted Obsidian pill with COUI Blue accent rim
+        // Collapsed dark translucent pill with Material primary accent rim
         val pillBg = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = dp(999f).toFloat()
@@ -586,7 +586,7 @@ class JoystickOverlayService : Service() {
     }
 
     /**
-     * Custom 360-degree Frosted Obsidian & COUI Blue circular thumbstick view.
+     * Custom 360-degree dark translucent & Material primary circular thumbstick view.
      */
     private class JoystickPadView(
         context: Context,

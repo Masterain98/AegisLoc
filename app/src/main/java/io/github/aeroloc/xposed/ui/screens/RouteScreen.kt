@@ -1,5 +1,7 @@
 package io.github.aeroloc.xposed.ui.screens
 
+import io.github.aeroloc.xposed.ui.components.*
+
 import android.os.Build
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.aspectRatio
@@ -10,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -21,6 +24,7 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -37,27 +41,16 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.itos.coui.button.Button as CouiButton
-import com.itos.coui.button.CouiButtonStyle
-import com.itos.coui.layout.CouiPageDefaults
-import com.itos.coui.layout.Divider as CouiDivider
-import com.itos.coui.layout.Group as CouiGroup
-import com.itos.coui.layout.Item as CouiItem
-import com.itos.coui.progressbar.ProgressBar as CouiProgressBar
-import com.itos.coui.scroll.couiVerticalScroll
-import com.itos.coui.segmentbutton.SegmentedControl
-import com.itos.coui.slider.Slider as CouiSlider
-import com.itos.coui.theme.CouiTheme
 import io.github.aeroloc.xposed.data.AeroLocRepository
 import io.github.aeroloc.xposed.engine.RouteSimulator
 import io.github.aeroloc.xposed.model.LoopMode
 import io.github.aeroloc.xposed.model.SpeedPreset
 import io.github.aeroloc.xposed.model.TileProvider
-import io.github.aeroloc.xposed.ui.components.GlassCard
+import io.github.aeroloc.xposed.ui.components.M3Card
 import io.github.aeroloc.xposed.ui.components.MapPickerWebView
 import io.github.aeroloc.xposed.ui.components.SelectionDropdown
-import io.github.aeroloc.xposed.ui.components.StatusPill
 import io.github.aeroloc.xposed.ui.theme.AtmosphericTokens
+import io.github.aeroloc.xposed.ui.theme.LocalAeroLocDarkTheme
 import io.github.aeroloc.xposed.ui.theme.TabularCompactStyle
 import io.github.aeroloc.xposed.ui.theme.TabularDisplayStyle
 import io.github.aeroloc.xposed.ui.theme.TabularMonoStyle
@@ -68,11 +61,20 @@ fun RouteScreen(
     contentPadding: PaddingValues,
     onShowMessage: (String) -> Unit
 ) {
-    val isDark = CouiTheme.isDark
-    val pageColors = CouiPageDefaults.themeColors()
+    val isDark = LocalAeroLocDarkTheme.current
+    val pageColors = m3PageColors()
 
     val config by AeroLocRepository.config.collectAsState()
     val tileProvider by AeroLocRepository.tileProvider.collectAsState()
+    val configuredGoogleMapsApiKey by AeroLocRepository.googleMapsApiKey.collectAsState()
+    val configuredGooglePlacesApiKey by AeroLocRepository.googlePlacesApiKey.collectAsState()
+    val googleSharedKeyMode by AeroLocRepository.googleSharedKeyMode.collectAsState()
+    // Collect all key inputs so shared-mode changes immediately update the map.
+    val googleMapsApiKey = remember(
+        configuredGoogleMapsApiKey,
+        configuredGooglePlacesApiKey,
+        googleSharedKeyMode
+    ) { AeroLocRepository.googleMapsKey() }
     val waypoints by AeroLocRepository.waypoints.collectAsState()
     val routeSpeed by AeroLocRepository.routeSpeedMps.collectAsState()
     val loopMode by AeroLocRepository.loopMode.collectAsState()
@@ -97,13 +99,13 @@ fun RouteScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .couiVerticalScroll(rememberScrollState())
+            .m3VerticalScroll(rememberScrollState())
             .padding(contentPadding)
             .padding(bottom = 16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // 1. Route Telemetry Hero Card
-        GlassCard(
+// 1. Route Telemetry Hero Card
+        M3Card(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp),
@@ -115,7 +117,7 @@ fun RouteScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                StatusPill(
+                M3StatusChip(
                     text = when {
                         routeState.isRunning && !routeState.isPaused -> "轨迹模拟中"
                         routeState.isRunning && routeState.isPaused -> "已暂停"
@@ -161,7 +163,7 @@ fun RouteScreen(
 
             Spacer(Modifier.height(10.dp))
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                CouiProgressBar(
+                M3ProgressBar(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(24.dp)
@@ -183,6 +185,13 @@ fun RouteScreen(
                     style = MaterialTheme.typography.labelMedium,
                     color = AtmosphericTokens.statusWarning(isDark)
                 )
+            } else if (waypoints.size < 2) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = "再添加 ${2 - waypoints.size} 个航点后即可开始模拟",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
 
             Spacer(Modifier.height(14.dp))
@@ -190,9 +199,9 @@ fun RouteScreen(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                CouiButton(
+                M3Button(
                     modifier = Modifier.weight(1f),
-                    style = CouiButtonStyle.Primary,
+                    style = M3ButtonStyle.Primary,
                     enabled = waypoints.size >= 2,
                     onClick = {
                         val wasRunning = routeState.isRunning
@@ -223,9 +232,7 @@ fun RouteScreen(
                     )
                 }
 
-                CouiButton(
-                    style = CouiButtonStyle.Secondary,
-                    contentPadding = PaddingValues(0.dp),
+                IconButton(
                     enabled = routeState.isRunning,
                     onClick = {
                         RouteSimulator.stop()
@@ -235,9 +242,7 @@ fun RouteScreen(
                     Icon(Icons.Filled.Stop, contentDescription = "停止", modifier = Modifier.size(18.dp))
                 }
 
-                CouiButton(
-                    style = CouiButtonStyle.Secondary,
-                    contentPadding = PaddingValues(0.dp),
+                IconButton(
                     enabled = !isWaypointsLocked,
                     onClick = {
                         AeroLocRepository.addWaypoint(config.latitude, config.longitude)
@@ -250,7 +255,11 @@ fun RouteScreen(
         }
 
         // 2. Map Route Preview Card
-        GlassCard(
+        M3SectionHeading(
+            title = "编辑路线",
+            supportingText = "点击地图添加航点，按列表顺序模拟移动"
+        )
+        M3Card(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp),
@@ -266,11 +275,20 @@ fun RouteScreen(
                 contentPadding = PaddingValues(horizontal = 4.dp, vertical = 10.dp),
                 clipRounded = true
             )
+            if (tileProvider == TileProvider.GOOGLE_ROADMAP && googleMapsApiKey.isBlank()) {
+                Text(
+                    text = "Google Roadmap 需要 Google Maps Tiles API Key，请先在“引擎”页配置。",
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(top = 6.dp, start = 4.dp, end = 4.dp)
+                )
+            }
             Spacer(Modifier.height(8.dp))
             MapPickerWebView(
                 latitudeWgs84 = config.latitude,
                 longitudeWgs84 = config.longitude,
                 tileProvider = tileProvider,
+                googleMapsApiKey = googleMapsApiKey,
                 isDark = isDark,
                 waypoints = waypoints,
                 routeMode = true,
@@ -290,16 +308,21 @@ fun RouteScreen(
                 },
                 modifier = Modifier
                     .fillMaxWidth()
+                    .heightIn(max = 560.dp)
                     .aspectRatio(1f)
             )
         }
 
         // 3. Speed & Loop Mode Controls
-        CouiGroup(
+        M3SectionHeading(
+            title = "模拟节奏",
+            supportingText = "先选速度，再决定路线如何结束"
+        )
+        M3Group(
             title = "速度与循环策略",
             colors = pageColors
         ) {
-            SegmentedControl(
+            M3SegmentedControl(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 12.dp),
@@ -312,7 +335,7 @@ fun RouteScreen(
                     }
                 }
             )
-            CouiDivider()
+            M3Divider()
             Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -325,7 +348,7 @@ fun RouteScreen(
                         color = pageColors.summary
                     )
                 }
-                CouiSlider(
+                M3Slider(
                     modifier = Modifier
                         .fillMaxWidth()
                         .semantics { contentDescription = "自定义速度滑块" },
@@ -335,8 +358,8 @@ fun RouteScreen(
                     valueRange = 0.5f..30f
                 )
             }
-            CouiDivider()
-            SegmentedControl(
+            M3Divider()
+            M3SegmentedControl(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 12.dp),
@@ -349,7 +372,7 @@ fun RouteScreen(
         }
 
         // 4. Waypoints List
-        CouiGroup(
+        M3Group(
             title = "航点列表 (${waypoints.size})",
             footer = if (isWaypointsLocked) {
                 "轨迹运行中，停止后可编辑航点。"
@@ -359,13 +382,27 @@ fun RouteScreen(
             colors = pageColors
         ) {
             if (waypoints.isEmpty()) {
-                CouiItem(
+                M3Item(
                     title = { Text("尚未添加航点", color = pageColors.summary) },
-                    summary = { Text("点击上方地图或“+”按钮添加路径节点", color = pageColors.summary) }
+                    summary = { Text("点击上方地图，或添加当前坐标作为第一个航点", color = pageColors.summary) },
+                    trailing = {
+                        M3Button(
+                            style = M3ButtonStyle.Primary,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                            onClick = {
+                                AeroLocRepository.addWaypoint(config.latitude, config.longitude)
+                                onShowMessage("已将当前坐标加入航点")
+                            }
+                        ) {
+                            Icon(Icons.Filled.AddLocationAlt, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("添加当前坐标")
+                        }
+                    }
                 )
             } else {
                 waypoints.forEachIndexed { idx, wp ->
-                    CouiItem(
+                    M3Item(
                         title = {
                             Text(
                                 "#${idx + 1} ${wp.label}",
@@ -381,9 +418,7 @@ fun RouteScreen(
                             )
                         },
                         trailing = {
-                            CouiButton(
-                                style = CouiButtonStyle.Transparent,
-                                contentPadding = PaddingValues(0.dp),
+                            IconButton(
                                 enabled = !isWaypointsLocked,
                                 onClick = { AeroLocRepository.removeWaypoint(wp.id) }
                             ) {
@@ -396,17 +431,17 @@ fun RouteScreen(
                             }
                         }
                     )
-                    if (idx < waypoints.lastIndex) CouiDivider()
+                    if (idx < waypoints.lastIndex) M3Divider()
                 }
-                CouiDivider()
+                M3Divider()
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 10.dp),
                     horizontalArrangement = Arrangement.End
                 ) {
-                    CouiButton(
-                        style = CouiButtonStyle.Secondary,
+                    M3Button(
+                        style = M3ButtonStyle.Secondary,
                         enabled = !isWaypointsLocked,
                         onClick = {
                             AeroLocRepository.clearWaypoints()
@@ -420,7 +455,7 @@ fun RouteScreen(
         }
 
         // 5. Floating Joystick Preferences
-        CouiGroup(
+        M3Group(
             title = "悬浮摇杆外观",
             colors = pageColors
         ) {
@@ -429,7 +464,7 @@ fun RouteScreen(
                     Text("悬浮窗不透明度", color = pageColors.title, style = MaterialTheme.typography.bodyMedium)
                     Text("${(opacityDraft * 100).toInt()}%", style = TabularCompactStyle, color = pageColors.summary)
                 }
-                CouiSlider(
+                M3Slider(
                     modifier = Modifier
                         .fillMaxWidth()
                         .semantics { contentDescription = "悬浮窗不透明度" },
@@ -443,7 +478,7 @@ fun RouteScreen(
                     Text("摇杆盘尺寸", color = pageColors.title, style = MaterialTheme.typography.bodyMedium)
                     Text("${sizeDraft.toInt()} dp", style = TabularCompactStyle, color = pageColors.summary)
                 }
-                CouiSlider(
+                M3Slider(
                     modifier = Modifier
                         .fillMaxWidth()
                         .semantics { contentDescription = "摇杆盘尺寸" },

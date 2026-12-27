@@ -19,12 +19,16 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -49,6 +53,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
@@ -60,18 +65,22 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.itos.coui.theme.CouiTheme
 import io.github.aeroloc.xposed.model.CoordTransform
 import io.github.aeroloc.xposed.model.CoordValidator
+import io.github.aeroloc.xposed.model.GoogleMapTilesClient
 import io.github.aeroloc.xposed.model.MapProjection
 import io.github.aeroloc.xposed.model.RouteWaypoint
 import io.github.aeroloc.xposed.model.TileProvider
 import io.github.aeroloc.xposed.ui.theme.AtmosphericTokens
+import io.github.aeroloc.xposed.ui.theme.LocalAeroLocDarkTheme
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import java.net.HttpURLConnection
 import java.net.URL
@@ -83,103 +92,8 @@ import kotlin.math.ln
 import kotlin.math.pow
 
 /**
- * Clean opaque Mineral Ceramic (Light) / Obsidian (Dark) canvas.
- * Ensures COUI Scaffold's TopAppBar progressive blur and NavigationBar floating capsule
- * sample a crisp, artifact-free opaque background.
- */
-@Composable
-fun AtmosphericBackground(
-    modifier: Modifier = Modifier,
-    content: @Composable () -> Unit
-) {
-    Box(modifier = modifier.background(MaterialTheme.colorScheme.background)) {
-        content()
-    }
-}
-
-/**
- * ColorOS 17 Ceramic / Obsidian Precision Instrument Card.
- * Uses crisp hairline rims and solid elevated surfaces with generous whitespace.
- */
-@Composable
-fun GlassCard(
-    modifier: Modifier = Modifier,
-    elevated: Boolean = false,
-    cornerRadius: Dp = 22.dp,
-    contentPadding: Dp = 18.dp,
-    content: @Composable ColumnScope.() -> Unit
-) {
-    val isDark = CouiTheme.isDark
-    val cs = MaterialTheme.colorScheme
-    val containerColor = when {
-        isDark && elevated -> cs.surfaceContainerHigh
-        isDark -> cs.surfaceContainer
-        elevated -> cs.surfaceContainerLow
-        else -> cs.surface
-    }
-    val borderColor = if (isDark) {
-        Color.White.copy(alpha = if (elevated) 0.12f else 0.08f)
-    } else {
-        cs.outlineVariant
-    }
-    val borderWidth = if (isDark && elevated) 1.dp else 0.75.dp
-
-    Surface(
-        modifier = modifier,
-        shape = RoundedCornerShape(cornerRadius),
-        color = containerColor,
-        border = BorderStroke(borderWidth, borderColor)
-    ) {
-        Column(
-            modifier = Modifier.padding(contentPadding),
-            content = content
-        )
-    }
-}
-
-/**
- * Semantic status indicator reserved strictly for live operational state.
- */
-@Composable
-fun StatusPill(
-    text: String,
-    dotColor: Color,
-    modifier: Modifier = Modifier
-) {
-    val isDark = CouiTheme.isDark
-    val bg = dotColor.copy(alpha = if (isDark) 0.16f else 0.10f)
-    val border = dotColor.copy(alpha = if (isDark) 0.34f else 0.24f)
-    Surface(
-        modifier = modifier,
-        shape = CircleShape,
-        color = bg,
-        border = BorderStroke(0.75.dp, border)
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(6.dp)
-                    .clip(CircleShape)
-                    .background(dotColor)
-            )
-            Spacer(Modifier.width(6.dp))
-            Text(
-                text = text,
-                style = MaterialTheme.typography.labelMedium,
-                color = dotColor,
-                fontWeight = FontWeight.Medium
-            )
-        }
-    }
-}
-
-/**
  * Shared in-memory LRU tile cache + bounded IO fetcher used across LocationScreen and RouteScreen.
- * Eliminates WebView startup delay and Android 17 / COUI offscreen GraphicsLayer clipping bugs.
+ * Eliminates WebView startup delay and Android 17 / native Material 3 offscreen GraphicsLayer clipping bugs.
  */
 private object MapTileStore {
     private const val USER_AGENT = "AeroLoc/1.0 (Android Location Tool)"
@@ -188,6 +102,8 @@ private object MapTileStore {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val fetchPermits = Semaphore(6)
+    private val googleSessionMutex = Mutex()
+    private val googleTilesClient = GoogleMapTilesClient()
     private val cache = object : LruCache<String, ImageBitmap>(MAX_CACHED_TILES) {}
     private val inFlight = ConcurrentHashMap.newKeySet<String>()
     private val failedAtMs = ConcurrentHashMap<String, Long>()
@@ -195,6 +111,54 @@ private object MapTileStore {
 
     val revision = mutableIntStateOf(0)
     val providerHasError = mutableStateOf<Map<TileProvider, Boolean>>(emptyMap())
+    val googleAttribution = mutableStateOf("Google Maps")
+    @Volatile
+    private var googleApiKey: String = ""
+
+    private fun isGoogleRoadmap(provider: TileProvider): Boolean =
+        provider.id == MapProjection.GOOGLE_ROADMAP_PROVIDER_ID
+
+    /** Keep Google credentials and session tiles in memory only. */
+    fun configureGoogle(apiKey: String) {
+        val normalized = apiKey.trim()
+        if (normalized == googleApiKey) return
+        googleApiKey = normalized
+        googleTilesClient.clearSession()
+        googleAttribution.value = "Google Maps"
+        clearGoogleTiles()
+    }
+
+    suspend fun refreshGoogleAttribution(zoom: Int, centerLat: Double, centerLng: Double) {
+        val key = googleApiKey
+        if (key.isBlank()) return
+        googleSessionMutex.withLock {
+            if (googleTileUrl(zoom.coerceIn(0, 22), 0, 0) == null) return@withLock
+            val span = 360.0 / (1 shl zoom.coerceIn(0, 22)) * 3.0
+            val halfLng = span.coerceIn(0.5, 180.0)
+            val halfLat = (span * 0.65).coerceIn(0.25, 85.0)
+            val north = (centerLat + halfLat).coerceIn(-85.0511287798, 85.0511287798)
+            val south = (centerLat - halfLat).coerceIn(-85.0511287798, 85.0511287798)
+            val west = (centerLng - halfLng).coerceIn(-180.0, 180.0)
+            val east = (centerLng + halfLng).coerceIn(-180.0, 180.0)
+            googleTilesClient.fetchViewport(zoom, north, south, east, west)
+                .getOrNull()
+                ?.copyright
+                ?.trim()
+                ?.takeIf { it.isNotBlank() }
+                ?.let { googleAttribution.value = it }
+        }
+    }
+
+    private fun clearGoogleTiles() {
+        synchronized(cache) {
+            cache.snapshot().keys
+                .filter { it.startsWith("${MapProjection.GOOGLE_ROADMAP_PROVIDER_ID}/") }
+                .forEach { cache.remove(it) }
+        }
+        failedAtMs.keys
+            .filter { it.startsWith("${MapProjection.GOOGLE_ROADMAP_PROVIDER_ID}/") }
+            .forEach { failedAtMs.remove(it) }
+    }
 
     private fun tileKey(provider: TileProvider, z: Int, tx: Int, ty: Int): String {
         val normX = if (provider.usesBd09) tx else Math.floorMod(tx, 1 shl z)
@@ -208,7 +172,9 @@ private object MapTileStore {
     }
 
     fun requestTile(provider: TileProvider, z: Int, tx: Int, ty: Int) {
-        val url = MapProjection.buildTileUrl(provider, z, tx, ty) ?: return
+        val googleProvider = isGoogleRoadmap(provider)
+        val url = if (googleProvider) null else MapProjection.buildTileUrl(provider, z, tx, ty)
+        if (!googleProvider && url == null) return
         val key = tileKey(provider, z, tx, ty)
         if (getCached(provider, z, tx, ty) != null) return
         val lastFail = failedAtMs[key]
@@ -217,7 +183,8 @@ private object MapTileStore {
 
         scope.launch {
             try {
-                val bmp = fetchPermits.withPermit { downloadTile(url) }
+                val tileUrl = if (googleProvider) googleTileUrl(z, tx, ty) else url
+                val bmp = tileUrl?.let { fetchPermits.withPermit { downloadTile(it) } }
                 if (bmp != null) {
                     synchronized(cache) { cache.put(key, bmp) }
                     failedAtMs.remove(key)
@@ -227,6 +194,12 @@ private object MapTileStore {
                         revision.intValue = revision.intValue + 1
                     }
                 } else {
+                    if (googleProvider) {
+                        // A 404/403 commonly means that the short-lived
+                        // session token has expired. Drop it so the next
+                        // viewport request creates a fresh session.
+                        googleSessionMutex.withLock { googleTilesClient.clearSession() }
+                    }
                     failedAtMs[key] = System.currentTimeMillis()
                     val count = consecutiveErrors.computeIfAbsent(provider) { AtomicInteger(0) }.incrementAndGet()
                     if (count >= 3) {
@@ -235,6 +208,26 @@ private object MapTileStore {
                 }
             } finally {
                 inFlight.remove(key)
+            }
+        }
+    }
+
+    private suspend fun googleTileUrl(z: Int, tx: Int, ty: Int): String? {
+        val apiKey = googleApiKey
+        if (apiKey.isBlank()) return null
+        val worldTiles = 1 shl z
+        if (ty !in 0 until worldTiles) return null
+        val wrappedX = Math.floorMod(tx, worldTiles)
+        return googleSessionMutex.withLock {
+            if (apiKey != googleApiKey) return@withLock null
+            googleTilesClient.roadmapTileUrl(z, wrappedX, ty) ?: run {
+                val created = googleTilesClient.createSession(
+                    apiKey = apiKey,
+                    language = "en-US",
+                    region = "US"
+                )
+                if (created.isSuccess) clearGoogleTiles()
+                created.getOrNull()?.let { googleTilesClient.roadmapTileUrl(z, wrappedX, ty) }
             }
         }
     }
@@ -301,9 +294,9 @@ class MapZoomController {
 
 /**
  * 120fps native Jetpack Compose GPU Canvas interactive tile map picker.
- * Supports AMap (GCJ-02), Tencent (GCJ-02 TMS), Baidu (BD-09 Clarke-1866 Mercator), and OSM (WGS-84),
- * with drag panning, pinch-to-zoom, single-tap coordinate picking, offline grid fallback,
- * shared cross-tab tile caching, and full compatibility with COUI frosted glass backdrops.
+ * Supports AMap (GCJ-02), Tencent (GCJ-02 TMS), Baidu (BD-09 Clarke-1866 Mercator), OSM (WGS-84),
+ * and session-scoped Google Roadmap tiles, with drag panning, pinch-to-zoom, single-tap coordinate picking,
+ * shared cross-tab tile caching, and full compatibility with native Material 3 frosted glass backdrops.
  */
 @Composable
 fun MapPickerWebView(
@@ -311,6 +304,7 @@ fun MapPickerWebView(
     longitudeWgs84: Double,
     tileProvider: TileProvider,
     isDark: Boolean,
+    googleMapsApiKey: String = "",
     waypoints: List<RouteWaypoint> = emptyList(),
     routeMode: Boolean = false,
     previewLatitudeWgs84: Double? = null,
@@ -321,6 +315,13 @@ fun MapPickerWebView(
     zoomController: MapZoomController? = null,
     modifier: Modifier = Modifier
 ) {
+    // A Roadmap session is scoped to the API key. This is intentionally
+    // configured on every composition so switching shared-key mode immediately
+    // invalidates the previous session and its in-memory tiles.
+    LaunchedEffect(googleMapsApiKey) {
+        MapTileStore.configureGoogle(googleMapsApiKey)
+    }
+
     val density = LocalDensity.current.density
     val safeLat = CoordValidator.sanitizeLat(latitudeWgs84)
     val safeLng = CoordValidator.sanitizeLng(longitudeWgs84)
@@ -356,6 +357,13 @@ fun MapPickerWebView(
         }
     }
 
+    LaunchedEffect(tileProvider, googleMapsApiKey, zoom.toInt(), centerLat, centerLng, canvasSize) {
+        if (tileProvider.id == MapProjection.GOOGLE_ROADMAP_PROVIDER_ID && googleMapsApiKey.isNotBlank()) {
+            delay(450)
+            MapTileStore.refreshGoogleAttribution(zoom.toInt(), centerLat, centerLng)
+        }
+    }
+
     DisposableEffect(zoomController) {
         zoomController?.attach(
             zoomHandler = { delta ->
@@ -377,19 +385,17 @@ fun MapPickerWebView(
 
     val tileRevision = MapTileStore.revision.intValue
     val tileError = MapTileStore.providerHasError.value[tileProvider] == true
+    val googleAttribution = MapTileStore.googleAttribution.value
 
-    val mapShape = RoundedCornerShape(18.dp)
-    val mapBorderColor = if (isDark) {
-        Color.White.copy(alpha = 0.10f)
-    } else {
-        MaterialTheme.colorScheme.outlineVariant
-    }
-    val mapBgColor = if (isDark) Color(0xFF161618) else Color(0xFFF8F9FB)
-    val gridLineColor = if (isDark) Color.White.copy(alpha = 0.08f) else Color(0xFF007AFF).copy(alpha = 0.10f)
-    val accentColor = if (isDark) Color(0xFF2B8EFF) else Color(0xFF007AFF)
-    val waypointColor = if (isDark) Color(0xFFFBBF24) else Color(0xFFD97706)
-    val overlayScrim = if (isDark) Color(0xE60A0C0B) else Color(0xEBFFFFFF)
-    val overlayTextColor = if (isDark) AtmosphericTokens.DarkOnSurface else AtmosphericTokens.LightOnSurface
+    val mapShape = RoundedCornerShape(24.dp)
+    val mapColors = MaterialTheme.colorScheme
+    val mapBorderColor = mapColors.outlineVariant
+    val mapBgColor = mapColors.surfaceContainer
+    val gridLineColor = mapColors.outlineVariant.copy(alpha = 0.22f)
+    val accentColor = mapColors.primary
+    val waypointColor = mapColors.tertiary
+    val overlayScrim = mapColors.surfaceContainerHighest.copy(alpha = 0.92f)
+    val overlayTextColor = mapColors.onSurface
     val warnColor = AtmosphericTokens.statusWarning(isDark)
 
     Box(
@@ -547,7 +553,10 @@ fun MapPickerWebView(
                         }
 
                         // Instant parent-tile placeholder while higher-resolution tile loads
-                        if (tileZ > minZ) {
+                        // Google Roadmap tiles are session-scoped. Do not use
+                        // an old parent tile as an offline substitute after a
+                        // session expires or a request is denied.
+                        if (tileZ > minZ && tileProvider.id != MapProjection.GOOGLE_ROADMAP_PROVIDER_ID) {
                             val parentZ = tileZ - 1
                             val ptx = Math.floorDiv(tx, 2)
                             val pty = Math.floorDiv(ty, 2)
@@ -710,15 +719,41 @@ fun MapPickerWebView(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .clip(RoundedCornerShape(topStart = 6.dp))
-                .background(Color(0xA6111315))
+                .background(mapColors.surfaceContainerHighest.copy(alpha = 0.88f))
                 .padding(horizontal = 6.dp, vertical = 2.dp)
         ) {
             Text(
-                text = MapProjection.attributionFor(tileProvider),
-                color = Color(0xE0F2F4F7),
+                text = if (tileProvider.id == MapProjection.GOOGLE_ROADMAP_PROVIDER_ID) {
+                    "Google Maps · $googleAttribution"
+                } else {
+                    MapProjection.attributionFor(tileProvider)
+                },
+                color = mapColors.onSurface,
                 fontSize = 10.sp,
                 lineHeight = 12.sp
             )
+        }
+
+        // Google requires its logo and attribution to remain visible over the
+        // map. Keep this separate from the provider badge so it stays present
+        // even when a transient tile error hint is shown.
+        if (tileProvider.id == MapProjection.GOOGLE_ROADMAP_PROVIDER_ID) {
+            Surface(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(start = 8.dp, bottom = 4.dp),
+                shape = RoundedCornerShape(3.dp),
+                color = Color.White.copy(alpha = 0.9f)
+            ) {
+                Text(
+                    text = "Google  ·  © Google",
+                    color = Color(0xFF4285F4),
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.Bold,
+                    lineHeight = 11.sp,
+                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                )
+            }
         }
     }
 }

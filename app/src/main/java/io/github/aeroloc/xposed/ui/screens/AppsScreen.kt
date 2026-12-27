@@ -1,10 +1,13 @@
 package io.github.aeroloc.xposed.ui.screens
 
+import io.github.aeroloc.xposed.ui.components.*
+
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -27,12 +30,24 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bookmark
-import androidx.compose.material.icons.filled.EditLocationAlt
+import androidx.compose.material.icons.filled.Apps
+import androidx.compose.material.icons.filled.CloudSync
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.UnfoldMore
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SearchBar
+import androidx.compose.material3.SearchBarDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -51,6 +66,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -58,20 +75,6 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import com.itos.coui.button.Button as CouiButton
-import com.itos.coui.button.CouiButtonStyle
-import com.itos.coui.dialog.CouiDialogAction
-import com.itos.coui.dialog.CouiDialogDefaults
-import com.itos.coui.dialog.Dialog as CouiDialog
-import com.itos.coui.layout.CouiPageDefaults
-import com.itos.coui.layout.Divider as CouiDivider
-import com.itos.coui.layout.Group as CouiGroup
-import com.itos.coui.layout.Item as CouiItem
-import com.itos.coui.menu.rememberCouiWindowBackdrop
-import com.itos.coui.scroll.rememberCouiOverscrollEffect
-import com.itos.coui.switch.Switch as CouiSwitch
-import com.itos.coui.textfield.UnderlinedTextField
-import com.itos.coui.theme.CouiTheme
 import io.github.aeroloc.xposed.data.AeroLocRepository
 import io.github.aeroloc.xposed.data.AppRoutingState
 import io.github.aeroloc.xposed.data.filterAndSortInstalledApps
@@ -81,7 +84,9 @@ import io.github.aeroloc.xposed.model.InstalledAppInfo
 import io.github.aeroloc.xposed.model.PlaceSearchItem
 import io.github.aeroloc.xposed.model.PlaceSearchResult
 import io.github.aeroloc.xposed.model.PlaceSearcher
+import io.github.aeroloc.xposed.model.SearchSource
 import io.github.aeroloc.xposed.ui.theme.TabularCompactStyle
+import io.github.aeroloc.xposed.ui.theme.LocalAeroLocDarkTheme
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -95,6 +100,93 @@ private data class ScopeRemovalRequest(
     val packageName: String,
     val appName: String
 )
+
+private enum class AppPolicy { NONE, VIRTUAL, GMS }
+
+@Composable
+private fun InstalledAppIcon(packageName: String, appName: String) {
+    val context = LocalContext.current
+    val drawable = remember(packageName) {
+        runCatching {
+            val info = context.packageManager.getApplicationInfo(packageName, 0)
+            info.loadIcon(context.packageManager)
+        }.getOrNull()
+    }
+    if (drawable != null) {
+        AndroidView(
+            modifier = Modifier
+                .size(40.dp)
+                .clip(RoundedCornerShape(10.dp)),
+            factory = { android.widget.ImageView(it).apply { scaleType = android.widget.ImageView.ScaleType.FIT_CENTER } },
+            update = { it.setImageDrawable(drawable) }
+        )
+    } else {
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(MaterialTheme.colorScheme.primaryContainer),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = appName.trim().firstOrNull()?.uppercase() ?: "?",
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onPrimaryContainer
+            )
+        }
+    }
+}
+
+@Composable
+private fun AppCatalogLoadingCard(
+    cardColor: Color,
+    placeholderColor: Color
+) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp),
+        shape = RoundedCornerShape(22.dp),
+        color = cardColor
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 20.dp, vertical = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(20.dp),
+                    strokeWidth = 2.dp,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    text = "正在读取已安装应用",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+            repeat(3) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(0.72f)
+                            .height(16.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(placeholderColor)
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(0.48f)
+                            .height(12.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(placeholderColor)
+                    )
+                }
+            }
+        }
+    }
+}
 
 @Composable
 private fun AppSectionHeader(
@@ -137,8 +229,9 @@ private fun AppPolicyRow(
     titleColor: Color,
     summaryColor: Color,
     onEditOverride: () -> Unit,
-    onCyclePolicy: () -> Unit
+    onSelectPolicy: (AppPolicy) -> Unit
 ) {
+    var policyMenuExpanded by remember { mutableStateOf(false) }
     val rowShape = when {
         isFirst && isLast -> RoundedCornerShape(22.dp)
         isFirst -> RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)
@@ -163,7 +256,11 @@ private fun AppPolicyRow(
             .clip(rowShape)
             .background(cardColor)
     ) {
-        CouiItem(
+        M3Item(
+            leading = {
+                InstalledAppIcon(app.packageName, app.appName)
+            },
+            leadingCenterVertically = true,
             title = {
                 Text(
                     text = app.appName,
@@ -197,53 +294,73 @@ private fun AppPolicyRow(
             },
             trailing = {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    CouiButton(
-                        style = CouiButtonStyle.Transparent,
-                        contentPadding = PaddingValues(0.dp),
-                        enabled = !isGmsPassthrough,
-                        onClick = onEditOverride
-                    ) {
-                        Icon(
-                            Icons.Filled.EditLocationAlt,
-                            contentDescription = "独立坐标覆盖",
-                            modifier = Modifier.size(20.dp),
-                            tint = if (override != null) MaterialTheme.colorScheme.primary else summaryColor
-                        )
-                    }
-                    CouiButton(
-                        style = CouiButtonStyle.Transparent,
+                    M3Button(
+                        style = M3ButtonStyle.Transparent,
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                        onClick = onCyclePolicy
+                        onClick = { policyMenuExpanded = true }
                     ) {
-                        Text(
-                            text = policyLabel,
-                            color = policyColor,
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = if (isGmsPassthrough || isVirtualTarget) {
-                                FontWeight.SemiBold
-                            } else {
-                                FontWeight.Normal
-                            }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = policyLabel,
+                                color = policyColor,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = if (isGmsPassthrough || isVirtualTarget) FontWeight.SemiBold else FontWeight.Normal
+                            )
+                            Icon(Icons.Filled.UnfoldMore, contentDescription = "切换作用域", modifier = Modifier.size(18.dp), tint = policyColor)
+                        }
+                    }
+                    DropdownMenu(
+                        expanded = policyMenuExpanded,
+                        onDismissRequest = { policyMenuExpanded = false }
+                    ) {
+                        listOf(
+                            AppPolicy.NONE to "未选择",
+                            AppPolicy.VIRTUAL to "虚拟定位",
+                            AppPolicy.GMS to "GMS 透传"
+                        ).forEach { (policy, label) ->
+                            DropdownMenuItem(
+                                leadingIcon = when (policy) {
+                                    AppPolicy.NONE -> null
+                                    AppPolicy.VIRTUAL -> ({ Icon(Icons.Filled.LocationOn, contentDescription = null) })
+                                    AppPolicy.GMS -> ({ Icon(Icons.Filled.CloudSync, contentDescription = null) })
+                                },
+                                text = { Text(label) },
+                                onClick = {
+                                    policyMenuExpanded = false
+                                    onSelectPolicy(policy)
+                                }
+                            )
+                        }
+                        androidx.compose.material3.HorizontalDivider()
+                        DropdownMenuItem(
+                            leadingIcon = { Icon(Icons.Filled.Edit, contentDescription = null) },
+                            text = { Text("编辑独立坐标") },
+                            onClick = {
+                                policyMenuExpanded = false
+                                if (!isGmsPassthrough) onEditOverride()
+                            },
+                            enabled = !isGmsPassthrough
                         )
                     }
                 }
             }
         )
-        if (!isLast) CouiDivider()
+        if (!isLast) M3Divider()
     }
 }
 
 @Composable
-@OptIn(FlowPreview::class)
+@OptIn(FlowPreview::class, ExperimentalMaterial3Api::class)
 fun AppsScreen(
     contentPadding: PaddingValues,
     onShowMessage: (String) -> Unit
 ) {
+    val context = LocalContext.current
     val focusManager = LocalFocusManager.current
     val scope = rememberCoroutineScope()
     val lifecycleOwner = LocalLifecycleOwner.current
-    val isDark = CouiTheme.isDark
-    val pageColors = CouiPageDefaults.themeColors()
+    val isDark = LocalAeroLocDarkTheme.current
+    val pageColors = m3PageColors()
     val appRouting by AeroLocRepository.appRouting.collectAsState(initial = AppRoutingState())
     val appCatalog by AeroLocRepository.appCatalog.collectAsState()
     val favorites by AeroLocRepository.favorites.collectAsState()
@@ -252,6 +369,14 @@ fun AppsScreen(
     val amapApiKey by AeroLocRepository.amapApiKey.collectAsState()
     val tencentApiKey by AeroLocRepository.tencentApiKey.collectAsState()
     val baiduApiKey by AeroLocRepository.baiduApiKey.collectAsState()
+    val googleMapsApiKey by AeroLocRepository.googleMapsApiKey.collectAsState()
+    val googlePlacesApiKey by AeroLocRepository.googlePlacesApiKey.collectAsState()
+    val googleSharedKeyMode by AeroLocRepository.googleSharedKeyMode.collectAsState()
+    val effectiveGooglePlacesKey = if (googleSharedKeyMode) {
+        googleMapsApiKey.ifBlank { googlePlacesApiKey }
+    } else {
+        googlePlacesApiKey
+    }
 
     var pendingScopeRemovals by remember { mutableStateOf<List<ScopeRemovalRequest>>(emptyList()) }
     var searchQuery by remember { mutableStateOf("") }
@@ -264,6 +389,7 @@ fun AppsScreen(
     var latDraft by remember { mutableStateOf("") }
     var lngDraft by remember { mutableStateOf("") }
     var altDraft by remember { mutableStateOf("") }
+    var overrideError by remember { mutableStateOf<String?>(null) }
     var placeQuery by remember { mutableStateOf("") }
     var placeSearching by remember { mutableStateOf(false) }
     var placeResults by remember { mutableStateOf<List<PlaceSearchItem>>(emptyList()) }
@@ -283,11 +409,12 @@ fun AppsScreen(
     val latestShowMessage by rememberUpdatedState(onShowMessage)
 
     val activeSearchSource = PlaceSearcher.resolveSource(
-        tileProvider,
-        defaultSearchProvider,
-        amapApiKey,
-        tencentApiKey,
-        baiduApiKey
+        tileProvider = tileProvider,
+        defaultProvider = defaultSearchProvider,
+        amapKey = amapApiKey,
+        tencentKey = tencentApiKey,
+        baiduKey = baiduApiKey,
+        googlePlacesKey = effectiveGooglePlacesKey
     )
 
     val triggerOverridePlaceSearch: () -> Unit = {
@@ -298,11 +425,12 @@ fun AppsScreen(
                 placeStatusText = null
                 placeStatusIsError = false
                 val source = PlaceSearcher.resolveSource(
-                    tileProvider,
-                    defaultSearchProvider,
-                    amapApiKey,
-                    tencentApiKey,
-                    baiduApiKey
+                    tileProvider = tileProvider,
+                    defaultProvider = defaultSearchProvider,
+                    amapKey = amapApiKey,
+                    tencentKey = tencentApiKey,
+                    baiduKey = baiduApiKey,
+                    googlePlacesKey = effectiveGooglePlacesKey
                 )
                 val nearLat = CoordValidator.parseFiniteDouble(latDraft)
                     ?.takeIf { CoordValidator.isValidLat(it) } ?: AeroLocRepository.config.value.latitude
@@ -315,7 +443,9 @@ fun AppsScreen(
                     tencentKey = tencentApiKey,
                     nearLat = nearLat,
                     nearLng = nearLng,
-                    baiduKey = baiduApiKey
+                    baiduKey = baiduApiKey,
+                    googlePlacesKey = effectiveGooglePlacesKey,
+                    placesContext = context.applicationContext
                 )
                 placeSearching = false
                 when (result) {
@@ -335,11 +465,6 @@ fun AppsScreen(
             }
         }
     }
-
-    val windowBackdrop = rememberCouiWindowBackdrop()
-    val dialogMaterial = if (CouiDialogDefaults.isMaterialSupported() && windowBackdrop != null) {
-        CouiDialogDefaults.material(isDark)
-    } else null
 
     // The repository retains the catalog when this tab leaves composition.
     LaunchedEffect(Unit) {
@@ -431,6 +556,8 @@ fun AppsScreen(
     val disabledApps = remember(filteredApps, effectivePackages) {
         filteredApps.filterNot { effectivePackages.contains(it.packageName) }
     }
+    val catalogError = appCatalog.lastError
+    val catalogLoading = installedApps.isEmpty() && !appCatalog.isComplete && catalogError == null
 
     fun LazyListScope.renderAppRows(
         apps: List<InstalledAppInfo>,
@@ -478,19 +605,17 @@ fun AppsScreen(
                     placeStatusText = null
                     placeStatusIsError = false
                     selectedFavoriteId = null
+                    overrideError = null
                     overrideDialogVisible = true
                 },
-                onCyclePolicy = {
-                    when {
-                        isGmsPassthrough -> AeroLocRepository.toggleGmsPassthroughPackage(
-                            app.packageName,
-                            false
-                        )
-                        isVirtualTarget -> AeroLocRepository.toggleGmsPassthroughPackage(
-                            app.packageName,
-                            true
-                        )
-                        else -> AeroLocRepository.toggleTargetPackage(app.packageName, true)
+                onSelectPolicy = { policy ->
+                    when (policy) {
+                        AppPolicy.NONE -> {
+                            AeroLocRepository.toggleTargetPackage(app.packageName, false)
+                            AeroLocRepository.toggleGmsPassthroughPackage(app.packageName, false)
+                        }
+                        AppPolicy.VIRTUAL -> AeroLocRepository.toggleTargetPackage(app.packageName, true)
+                        AppPolicy.GMS -> AeroLocRepository.toggleGmsPassthroughPackage(app.packageName, true)
                     }
                 }
             )
@@ -503,12 +628,11 @@ fun AppsScreen(
             top = contentPadding.calculateTopPadding(),
             bottom = contentPadding.calculateBottomPadding() + 16.dp
         ),
-        overscrollEffect = rememberCouiOverscrollEffect(),
         verticalArrangement = Arrangement.spacedBy(0.dp)
     ) {
         // 1. Search, Refresh & System App Toggle
         item(key = "app_filter") {
-            CouiGroup(
+            M3Group(
                 title = "应用分流 (${effectivePackages.size} 已生效)",
                 colors = pageColors
             ) {
@@ -518,38 +642,44 @@ fun AppsScreen(
                         .padding(end = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    UnderlinedTextField(
+                    SearchBarDefaults.InputField(
                         modifier = Modifier.weight(1f),
-                        value = searchQuery,
-                        onValueChange = { searchQuery = it },
-                        placeholder = "搜索应用名称或包名…",
-                        minLines = 1,
-                        maxLines = 1
-                    )
-                    CouiButton(
-                        style = CouiButtonStyle.Transparent,
-                        contentPadding = PaddingValues(0.dp),
-                        onClick = {
-                            AeroLocRepository.ensureAppCatalogLoaded(
-                                priorityPackages = effectivePackages,
-                                force = true,
-                                reason = "manual"
-                            )
-                            onShowMessage("已开始刷新已安装应用列表")
-                        }
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Refresh,
-                            contentDescription = "刷新应用列表",
-                            modifier = Modifier.size(20.dp),
-                            tint = pageColors.summary
+                        query = searchQuery,
+                        onQueryChange = { searchQuery = it },
+                        onSearch = { focusManager.clearFocus() },
+                        expanded = false,
+                        onExpandedChange = {},
+                        placeholder = { Text("搜索应用名称或包名") },
+                        leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                        trailingIcon = {
+                            IconButton(
+                                enabled = !appCatalog.isRefreshing,
+                                onClick = {
+                                    AeroLocRepository.ensureAppCatalogLoaded(
+                                        priorityPackages = effectivePackages,
+                                        force = true,
+                                        reason = "manual"
+                                    )
+                                    onShowMessage("已开始刷新已安装应用列表")
+                                }
+                            ) {
+                                if (appCatalog.isRefreshing) {
+                                    CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                                } else {
+                                    Icon(Icons.Filled.Refresh, contentDescription = "刷新应用列表")
+                                }
+                            }
+                        },
+                        colors = SearchBarDefaults.inputFieldColors(
+                            focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh
                         )
-                    }
+                    )
                 }
-                CouiItem(
+                M3Item(
                     title = { Text("显示系统应用", color = pageColors.title) },
                     trailing = {
-                        CouiSwitch(
+                        M3Switch(
                             checked = showSystemApps,
                             onCheckedChange = { showSystemApps = it }
                         )
@@ -557,6 +687,68 @@ fun AppsScreen(
                 )
             }
             Spacer(Modifier.height(14.dp))
+        }
+
+        if (!catalogLoading && catalogError != null) {
+            item(key = "app_catalog_error") {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp),
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.24f))
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = "应用列表刷新失败",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                            Text(
+                                text = catalogError,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        M3Button(
+                            style = M3ButtonStyle.Secondary,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                            onClick = {
+                                AeroLocRepository.ensureAppCatalogLoaded(
+                                    priorityPackages = effectivePackages,
+                                    force = true,
+                                    reason = "error-retry"
+                                )
+                            }
+                        ) {
+                            Text("重试", maxLines = 1)
+                        }
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+            }
+        } else if (appCatalog.isRefreshing && installedApps.isNotEmpty()) {
+            item(key = "app_catalog_refreshing") {
+                LinearProgressIndicator(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 28.dp),
+                    color = MaterialTheme.colorScheme.primary,
+                    trackColor = MaterialTheme.colorScheme.primaryContainer
+                )
+                Spacer(Modifier.height(8.dp))
+            }
         }
 
         // 2. Installed Apps List Header
@@ -569,14 +761,25 @@ fun AppsScreen(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    text = "已安装应用 (${filteredApps.size})",
+                    text = when {
+                        catalogLoading -> "应用列表"
+                        catalogError != null && installedApps.isEmpty() -> "应用列表暂不可用"
+                        else -> "已安装应用 (${filteredApps.size})"
+                    },
                     style = MaterialTheme.typography.labelMedium,
                     color = pageColors.summary
                 )
             }
         }
 
-        if (filteredApps.isEmpty()) {
+        if (catalogLoading) {
+            item(key = "apps_loading") {
+                AppCatalogLoadingCard(
+                    cardColor = pageColors.card,
+                    placeholderColor = MaterialTheme.colorScheme.surfaceContainerHighest
+                )
+            }
+        } else if (filteredApps.isEmpty() && !(catalogError != null && installedApps.isEmpty())) {
             item(key = "apps_empty") {
                 Column(
                     modifier = Modifier
@@ -585,7 +788,7 @@ fun AppsScreen(
                         .clip(RoundedCornerShape(22.dp))
                         .background(pageColors.card)
                 ) {
-                    CouiItem(
+                    M3Item(
                         title = { Text("没有匹配的应用", color = pageColors.summary) }
                     )
                 }
@@ -619,7 +822,7 @@ fun AppsScreen(
     }
 
     val pendingScopeRemoval = pendingScopeRemovals.firstOrNull()
-    CouiDialog(
+    M3Dialog(
         visible = pendingScopeRemoval != null,
         onDismissRequest = {
             if (pendingScopeRemoval != null) {
@@ -630,17 +833,17 @@ fun AppsScreen(
         message = pendingScopeRemoval?.let {
             "${it.appName} 已取消生效。是否同时从 LSPosed 作用域中移除 ${it.packageName}？"
         } ?: "",
-        confirmAction = CouiDialogAction(
+        confirmAction = M3DialogAction(
             text = "移除作用域",
             onClick = {
-                val request = pendingScopeRemoval ?: return@CouiDialogAction
+                val request = pendingScopeRemoval ?: return@M3DialogAction
                 pendingScopeRemovals = pendingScopeRemovals.drop(1)
                 AeroLocRepository.removeAppScope(request.packageName) { result ->
                     latestShowMessage(result.message)
                 }
             }
         ),
-        dismissAction = CouiDialogAction(
+        dismissAction = M3DialogAction(
             text = "保留作用域",
             onClick = {
                 if (pendingScopeRemoval != null) {
@@ -649,12 +852,10 @@ fun AppsScreen(
                 }
             }
         ),
-        material = dialogMaterial,
-        backdrop = windowBackdrop
     )
 
     // Persistent Per-App Coordinate Override Dialog
-    CouiDialog(
+    M3Dialog(
         visible = overrideDialogVisible,
         onDismissRequest = { overrideDialogVisible = false },
         title = "独立坐标 · $editingAppName",
@@ -675,7 +876,7 @@ fun AppsScreen(
                     .fillMaxWidth()
                     .heightIn(max = 420.dp)
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = CouiDialogDefaults.contentPadding)
+                    .padding(horizontal = M3DialogDefaults.contentPadding)
             ) {
                 // 1. Place Search Bar
                 Row(
@@ -683,10 +884,11 @@ fun AppsScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    UnderlinedTextField(
+                    M3TextField(
                         modifier = Modifier.weight(1f),
                         value = placeQuery,
                         onValueChange = { placeQuery = it },
+                        title = "搜索地点",
                         placeholder = "搜索地点 (${activeSearchSource.label})",
                         minLines = 1,
                         maxLines = 1,
@@ -694,9 +896,7 @@ fun AppsScreen(
                         keyboardActions = KeyboardActions(onSearch = { triggerOverridePlaceSearch() }),
                         contentPadding = PaddingValues(vertical = 8.dp)
                     )
-                    CouiButton(
-                        style = CouiButtonStyle.Primary,
-                        contentPadding = PaddingValues(0.dp),
+                    IconButton(
                         enabled = !placeSearching && placeQuery.isNotBlank(),
                         onClick = triggerOverridePlaceSearch
                     ) {
@@ -765,9 +965,17 @@ fun AppsScreen(
                                         style = MaterialTheme.typography.bodySmall,
                                         color = pageColors.title
                                     )
+                                    if (activeSearchSource == SearchSource.GOOGLE) {
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(
+                                            text = "Google 提供",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
                                 }
                                 if (rIdx < placeResults.lastIndex) {
-                                    CouiDivider()
+                                    M3Divider()
                                 }
                             }
                         }
@@ -859,11 +1067,12 @@ fun AppsScreen(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    UnderlinedTextField(
+                    M3TextField(
                         modifier = Modifier.weight(1f),
                         value = latDraft,
                         onValueChange = {
                             latDraft = it
+                            overrideError = null
                             selectedFavoriteId = null
                         },
                         title = "纬度 (WGS-84)",
@@ -871,11 +1080,12 @@ fun AppsScreen(
                         maxLines = 1,
                         contentPadding = PaddingValues(vertical = 8.dp)
                     )
-                    UnderlinedTextField(
+                    M3TextField(
                         modifier = Modifier.weight(1f),
                         value = lngDraft,
                         onValueChange = {
                             lngDraft = it
+                            overrideError = null
                             selectedFavoriteId = null
                         },
                         title = "经度 (WGS-84)",
@@ -884,11 +1094,12 @@ fun AppsScreen(
                         contentPadding = PaddingValues(vertical = 8.dp)
                     )
                 }
-                UnderlinedTextField(
+                M3TextField(
                     modifier = Modifier.fillMaxWidth(),
                     value = altDraft,
                     onValueChange = {
                         altDraft = it
+                        overrideError = null
                         selectedFavoriteId = null
                     },
                     title = "海拔 (米)",
@@ -896,10 +1107,18 @@ fun AppsScreen(
                     maxLines = 1,
                     contentPadding = PaddingValues(vertical = 8.dp)
                 )
+                overrideError?.let { error ->
+                    Text(
+                        text = error,
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(top = 8.dp)
+                    )
+                }
                 Spacer(Modifier.height(12.dp))
             }
         },
-        confirmAction = CouiDialogAction(
+        confirmAction = M3DialogAction(
             text = "保存覆盖",
             onClick = {
                 // All three blank clears override cleanly
@@ -907,29 +1126,29 @@ fun AppsScreen(
                     AeroLocRepository.removeAppOverride(editingPkg)
                     overrideDialogVisible = false
                     onShowMessage("已清除 $editingAppName 的独立坐标（跟随全局）")
-                    return@CouiDialogAction
+                    return@M3DialogAction
                 }
                 val lat = CoordValidator.parseFiniteDouble(latDraft)
                 val lng = CoordValidator.parseFiniteDouble(lngDraft)
                 val alt = CoordValidator.parseFiniteDouble(altDraft)
                 if (lat == null || !CoordValidator.isValidLat(lat)) {
-                    onShowMessage("请输入有效的纬度 (-90 ~ 90)")
-                    return@CouiDialogAction
+                    overrideError = "请输入有效的纬度 (-90 ~ 90)"
+                    return@M3DialogAction
                 }
                 if (lng == null || !CoordValidator.isValidLng(lng)) {
-                    onShowMessage("请输入有效的经度 (-180 ~ 180)")
-                    return@CouiDialogAction
+                    overrideError = "请输入有效的经度 (-180 ~ 180)"
+                    return@M3DialogAction
                 }
                 if (alt == null || !CoordValidator.isValidAlt(alt)) {
-                    onShowMessage("请输入有效的海拔 (-500 ~ 100000 米)")
-                    return@CouiDialogAction
+                    overrideError = "请输入有效的海拔 (-500 ~ 100000 米)"
+                    return@M3DialogAction
                 }
                 AeroLocRepository.setAppOverride(AppOverride(editingPkg, lat, lng, alt))
                 overrideDialogVisible = false
                 onShowMessage("已保存 $editingAppName 的独立坐标")
             }
         ),
-        dismissAction = CouiDialogAction(
+        dismissAction = M3DialogAction(
             text = if (appOverrides.containsKey(editingPkg)) "清除覆盖" else "取消",
             onClick = {
                 if (appOverrides.containsKey(editingPkg)) {
@@ -939,7 +1158,5 @@ fun AppsScreen(
                 overrideDialogVisible = false
             }
         ),
-        material = dialogMaterial,
-        backdrop = windowBackdrop
     )
 }

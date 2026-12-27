@@ -17,13 +17,40 @@ enum class TileProvider(
     AMAP_STANDARD("amap", "高德地图 (GCJ-02)", true),
     TENCENT_STANDARD("tencent", "腾讯地图 (GCJ-02)", true),
     BAIDU_STANDARD("baidu", "百度地图 (BD-09)", false, true),
-    OSM_STANDARD("osm", "OpenStreetMap", false)
+    OSM_STANDARD("osm", "OpenStreetMap", false),
+    GOOGLE_ROADMAP("google_roadmap", "Google Maps Roadmap", false);
+
+    companion object {
+        /**
+         * Resolves persisted provider identifiers, including identifiers used by the
+         * pre-release Google Maps configuration. Unknown values deliberately fall back
+         * to null so the caller can apply its normal default.
+         */
+        fun fromPersistedId(raw: String?): TileProvider? {
+            val normalized = raw?.trim()?.lowercase(Locale.ROOT) ?: return null
+            return when (normalized) {
+                "google", "google_maps", "google-roadmap", "google_roadmap" -> GOOGLE_ROADMAP
+                else -> entries.firstOrNull { it.id == normalized || it.name.lowercase(Locale.ROOT) == normalized }
+            }
+        }
+    }
 }
 
 enum class SearchProvider(val id: String, val label: String, val gcj02: Boolean) {
     TENCENT("tencent", "腾讯地图", true),
     AMAP("amap", "高德地图", true),
-    BAIDU("baidu", "百度地图", false)
+    BAIDU("baidu", "百度地图", false),
+    GOOGLE("google", "Google Places", false);
+
+    companion object {
+        fun fromPersistedValue(raw: String?): SearchProvider? {
+            val normalized = raw?.trim()?.lowercase(Locale.ROOT) ?: return null
+            return when (normalized) {
+                "google_places", "google-places", "google" -> GOOGLE
+                else -> entries.firstOrNull { it.id == normalized || it.name.lowercase(Locale.ROOT) == normalized }
+            }
+        }
+    }
 }
 
 enum class SpeedPreset(val label: String, val speedMps: Float) {

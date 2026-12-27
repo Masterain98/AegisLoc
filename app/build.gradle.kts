@@ -99,10 +99,7 @@ android {
 dependencies {
     compileOnly(libs.libxposed.api)
     implementation(libs.libxposed.service)
-
-    implementation(libs.coui)
-    implementation(libs.coui.material3)
-    implementation(libs.coui.icons)
+    implementation(libs.google.places)
 
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)

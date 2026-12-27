@@ -8,7 +8,7 @@ composeMaterial3 = "1.5.0"
 lifecycle = "2.10.0"
 coroutines = "1.10.2"
 libxposed = "102.0.0"
-coui = "17.0.1"
+places = "6.1.0"
 junit = "4.13.2"
 orgJson = "20240303"
 
@@ -29,9 +29,7 @@ kotlinx-coroutines-android = { group = "org.jetbrains.kotlinx", name = "kotlinx-
 kotlinx-coroutines-test = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-test", version.ref = "coroutines" }
 libxposed-api = { module = "io.github.libxposed:api", version.ref = "libxposed" }
 libxposed-service = { module = "io.github.libxposed:service", version.ref = "libxposed" }
-coui = { module = "io.github.itoseo:coui", version.ref = "coui" }
-coui-material3 = { module = "io.github.itoseo:coui-material3", version.ref = "coui" }
-coui-icons = { module = "io.github.itoseo:coui-icons", version.ref = "coui" }
+google-places = { module = "com.google.android.libraries.places:places", version.ref = "places" }
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 org-json = { group = "org.json", name = "json", version.ref = "orgJson" }
 

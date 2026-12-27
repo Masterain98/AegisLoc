@@ -45,6 +45,19 @@ object ConfigKeys {
     const val KEY_TENCENT_API_KEY = "tencent_api_key"
     const val KEY_BAIDU_API_KEY = "baidu_api_key"
 
+    // Google Maps Platform runtime credentials. These are local UI settings and are
+    // intentionally excluded from the shared Xposed config snapshot/remote prefs.
+    const val KEY_GOOGLE_MAPS_API_KEY = "google_maps_api_key"
+    const val KEY_GOOGLE_PLACES_API_KEY = "google_places_api_key"
+    const val KEY_GOOGLE_SHARED_KEY_MODE = "google_shared_key_mode"
+
+    // Encrypted-at-rest variants used by the repository's Android Keystore wrapper.
+    const val KEY_GOOGLE_MAPS_API_KEY_SECURE = "google_maps_api_key_secure"
+    const val KEY_GOOGLE_PLACES_API_KEY_SECURE = "google_places_api_key_secure"
+    const val GOOGLE_KEYSTORE_ALIAS = "aeroloc_google_api_keys"
+    const val LOCAL_UI_SCHEMA_VERSION = 2
+    const val KEY_LOCAL_UI_SCHEMA_VERSION = "local_ui_schema_version"
+
     // Default location: Beijing (39.9042, 116.4074) as a neutral recognizable WGS-84 point
     const val DEFAULT_LAT = 39.904200
     const val DEFAULT_LNG = 116.407400

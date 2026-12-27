@@ -1,5 +1,15 @@
 package io.github.aeroloc.xposed.model
 
+import android.content.Context
+import com.google.android.gms.common.api.ApiException
+import com.google.android.gms.common.api.CommonStatusCodes
+import com.google.android.gms.maps.model.LatLng
+import com.google.android.gms.tasks.Tasks
+import com.google.android.libraries.places.api.Places
+import com.google.android.libraries.places.api.model.CircularBounds
+import com.google.android.libraries.places.api.model.Place
+import com.google.android.libraries.places.api.net.PlacesClient
+import com.google.android.libraries.places.api.net.SearchByTextRequest
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -8,12 +18,14 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 import java.util.Locale
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 
 enum class SearchSource(val label: String) {
     TENCENT("腾讯地图"),
     AMAP("高德地图"),
     BAIDU("百度地图"),
+    GOOGLE("Google Places"),
     NOMINATIM("OpenStreetMap")
 }
 
@@ -21,7 +33,9 @@ data class PlaceSearchItem(
     val displayName: String,
     val address: String,
     val lat: Double,
-    val lng: Double
+    val lng: Double,
+    /** HTML attribution strings returned by Places, if any. */
+    val attributions: List<String> = emptyList()
 )
 
 sealed interface PlaceSearchResult {
@@ -30,20 +44,30 @@ sealed interface PlaceSearchResult {
 }
 
 /**
- * Unified place search backed by Tencent / AMap / Baidu WebService APIs or OSM Nominatim.
+ * Unified place search backed by Google Places (New), Tencent / AMap / Baidu WebService APIs or OSM Nominatim.
  * Tencent and AMap return GCJ-02 coordinates; Baidu returns BD-09 coordinates — all converted to WGS-84 for AeroLoc injection.
  */
 object PlaceSearcher {
     private const val USER_AGENT = "AeroLoc/1.0 (Android Location Tool)"
     private const val MIN_REQUEST_INTERVAL_MS = 1100L
+    private const val GOOGLE_MAX_RESULT_COUNT = 6
+    private const val GOOGLE_LOCATION_BIAS_RADIUS_METERS = 5000.0
+    private const val GOOGLE_TASK_TIMEOUT_MS = 12_000L
     private val lastRequestMs = AtomicLong(0L)
+
+    @Volatile
+    private var googlePlacesKey = ""
+
+    @Volatile
+    private var googlePlacesClient: PlacesClient? = null
 
     fun resolveSource(
         tileProvider: TileProvider,
         defaultProvider: SearchProvider,
         amapKey: String,
         tencentKey: String,
-        baiduKey: String = ""
+        baiduKey: String = "",
+        googlePlacesKey: String = ""
     ): SearchSource {
         if (tileProvider == TileProvider.OSM_STANDARD) return SearchSource.NOMINATIM
         val tilePreferred = when (tileProvider) {
@@ -51,17 +75,20 @@ object PlaceSearcher {
             TileProvider.TENCENT_STANDARD -> SearchProvider.TENCENT
             TileProvider.BAIDU_STANDARD -> SearchProvider.BAIDU
             TileProvider.OSM_STANDARD -> return SearchSource.NOMINATIM
+            TileProvider.GOOGLE_ROADMAP -> SearchProvider.GOOGLE
+            else -> null
         }
-        if (keyFor(tilePreferred, amapKey, tencentKey, baiduKey).isNotBlank()) {
+        if (tilePreferred != null && keyFor(tilePreferred, amapKey, tencentKey, baiduKey, googlePlacesKey).isNotBlank()) {
             return tilePreferred.toSource()
         }
         // No dedicated key for this map source: fall back to the configured default search provider, or any other configured key.
-        if (keyFor(defaultProvider, amapKey, tencentKey, baiduKey).isNotBlank()) {
+        if (keyFor(defaultProvider, amapKey, tencentKey, baiduKey, googlePlacesKey).isNotBlank()) {
             return defaultProvider.toSource()
         }
         SearchProvider.entries.firstOrNull {
-            keyFor(it, amapKey, tencentKey, baiduKey).isNotBlank()
+            keyFor(it, amapKey, tencentKey, baiduKey, googlePlacesKey).isNotBlank()
         }?.let { return it.toSource() }
+        if (googlePlacesKey.isNotBlank()) return SearchSource.GOOGLE
         // None of the custom keys (AMap / Tencent / Baidu) are configured: automatically fall back to free OSM Nominatim.
         return SearchSource.NOMINATIM
     }
@@ -70,12 +97,15 @@ object PlaceSearcher {
         provider: SearchProvider,
         amapKey: String,
         tencentKey: String,
-        baiduKey: String = ""
+        baiduKey: String = "",
+        googlePlacesKey: String = ""
     ): String {
         return when (provider) {
             SearchProvider.AMAP -> amapKey.trim()
             SearchProvider.TENCENT -> tencentKey.trim()
             SearchProvider.BAIDU -> baiduKey.trim()
+            SearchProvider.GOOGLE -> googlePlacesKey.trim()
+            else -> if (provider.id.equals("google", ignoreCase = true)) googlePlacesKey.trim() else ""
         }
     }
 
@@ -83,12 +113,14 @@ object PlaceSearcher {
         source: SearchSource,
         amapKey: String,
         tencentKey: String,
-        baiduKey: String = ""
+        baiduKey: String = "",
+        googlePlacesKey: String = ""
     ): String? {
         val hasKey = when (source) {
             SearchSource.AMAP -> amapKey.isNotBlank()
             SearchSource.TENCENT -> tencentKey.isNotBlank()
             SearchSource.BAIDU -> baiduKey.isNotBlank()
+            SearchSource.GOOGLE -> googlePlacesKey.isNotBlank()
             SearchSource.NOMINATIM -> true
         }
         if (hasKey) return null
@@ -96,6 +128,7 @@ object PlaceSearcher {
             SearchSource.AMAP -> "请先在「引擎」页填写高德地图 Key 后再搜索"
             SearchSource.TENCENT -> "请先在「引擎」页填写腾讯地图 Key 后再搜索"
             SearchSource.BAIDU -> "请先在「引擎」页填写百度地图 Key 后再搜索"
+            SearchSource.GOOGLE -> "请先在「引擎」页填写 Google Places Key 后再搜索"
             SearchSource.NOMINATIM -> null
         }
     }
@@ -104,6 +137,8 @@ object PlaceSearcher {
         SearchProvider.AMAP -> SearchSource.AMAP
         SearchProvider.TENCENT -> SearchSource.TENCENT
         SearchProvider.BAIDU -> SearchSource.BAIDU
+        SearchProvider.GOOGLE -> SearchSource.GOOGLE
+        else -> if (id.equals("google", ignoreCase = true)) SearchSource.GOOGLE else SearchSource.NOMINATIM
     }
 
     fun buildTencentSearchUrl(query: String, key: String, nearLat: Double, nearLng: Double): String {
@@ -151,6 +186,131 @@ object PlaceSearcher {
     fun buildNominatimUrl(query: String): String {
         val q = URLEncoder.encode(query.trim(), "UTF-8")
         return "https://nominatim.openstreetmap.org/search?format=json&limit=6&q=$q"
+    }
+
+    /** Builds a Places Text Search (New) request using a WGS-84 location bias. */
+    fun buildGoogleTextSearchRequest(
+        query: String,
+        nearLat: Double,
+        nearLng: Double
+    ): SearchByTextRequest {
+        val safeLat = CoordValidator.sanitizeLat(nearLat)
+        val safeLng = CoordValidator.sanitizeLng(nearLng)
+        val fields = listOf(
+            Place.Field.DISPLAY_NAME,
+            Place.Field.FORMATTED_ADDRESS,
+            Place.Field.LOCATION
+        )
+        return SearchByTextRequest.builder(query.trim(), fields)
+            .setMaxResultCount(GOOGLE_MAX_RESULT_COUNT)
+            .setLocationBias(
+                CircularBounds.newInstance(
+                    LatLng(safeLat, safeLng),
+                    GOOGLE_LOCATION_BIAS_RADIUS_METERS
+                )
+            )
+            .build()
+    }
+
+    /** Maps Places SDK results into the source-neutral WGS-84 model. */
+    fun mapGooglePlaces(places: Iterable<Place>): PlaceSearchResult {
+        return runCatching {
+            val items = mutableListOf<PlaceSearchItem>()
+            for (place in places) {
+                val location = place.location ?: continue
+                val lat = location.latitude
+                val lng = location.longitude
+                if (!CoordValidator.isValidLat(lat) || !CoordValidator.isValidLng(lng)) continue
+                val title = place.displayName?.toString()?.trim().orEmpty()
+                val address = place.formattedAddress?.trim().orEmpty()
+                val display = formatDisplayName(title, address, lat, lng)
+                val attributions = place.attributions.orEmpty()
+                    .map { it.trim() }
+                    .filter(String::isNotBlank)
+                items.add(PlaceSearchItem(display, address, lat, lng, attributions))
+            }
+            PlaceSearchResult.Success(items)
+        }.getOrElse { err ->
+            PlaceSearchResult.Error("Google Places 响应解析失败: ${err.message ?: "未知错误"}")
+        }
+    }
+
+    fun parseGoogleSearchResponse(
+        response: com.google.android.libraries.places.api.net.SearchByTextResponse
+    ): PlaceSearchResult = mapGooglePlaces(response.places)
+
+    /** Converts Places SDK status failures into actionable, localized messages. */
+    fun googleErrorMessage(error: Throwable): String {
+        val apiError = when (error) {
+            is ApiException -> error
+            else -> error.cause as? ApiException
+        }
+        val status = apiError?.statusCode
+        return when (status) {
+            9001, 9005, 9006, 9010 -> "Google Places 调用配额或速率限制已达上限（$status）"
+            9002, 9007 -> "Google Places Key 无效或已过期（$status）"
+            9003 -> "Google Places API 未启用或项目配置不完整（$status）"
+            9008, 9011 -> "Google Places Key 未授权当前 Android 应用（$status）"
+            9012 -> "Google Places 搜索参数无效（$status）"
+            9013 -> "Google Places 未找到匹配地点（$status）"
+            CommonStatusCodes.NETWORK_ERROR -> "Google Places 网络连接失败"
+            CommonStatusCodes.SERVICE_DISABLED -> "Google Play services 不可用或已停用"
+            CommonStatusCodes.DEVELOPER_ERROR -> "Google Places SDK 配置错误，请检查 API Key 和依赖"
+            else -> {
+                val detail = error.message?.trim().orEmpty()
+                if (status == null) {
+                    "Google Places 搜索失败: ${detail.ifBlank { "未知错误" }}"
+                } else {
+                    "Google Places 搜索失败（$status）: ${detail.ifBlank { "未知错误" }}"
+                }
+            }
+        }
+    }
+
+    private fun googlePlacesClient(context: Context, key: String): PlacesClient {
+        val appContext = context.applicationContext
+        synchronized(this) {
+            // Places supports calling initialize again to replace the runtime key.
+            if (!Places.isInitialized() || googlePlacesKey != key) {
+                Places.initializeWithNewPlacesApiEnabled(appContext, key)
+                googlePlacesKey = key
+                googlePlacesClient = null
+            }
+            return googlePlacesClient ?: Places.createClient(appContext).also {
+                googlePlacesClient = it
+            }
+        }
+    }
+
+    private fun formatDisplayName(title: String, address: String, lat: Double, lng: Double): String {
+        return when {
+            title.isBlank() -> address
+            address.isBlank() || title.contains(address) -> title
+            else -> "$title · $address"
+        }.ifBlank { String.format(Locale.US, "%.6f, %.6f", lat, lng) }
+    }
+
+    private fun searchGoogle(
+        query: String,
+        googleKey: String,
+        nearLat: Double,
+        nearLng: Double,
+        context: Context?
+    ): PlaceSearchResult {
+        if (context == null) {
+            return PlaceSearchResult.Error("Google Places 需要 Android Context，当前环境不可用，可回退到其他搜索源")
+        }
+        return runCatching {
+            val client = googlePlacesClient(context, googleKey.trim())
+            val response = Tasks.await(
+                client.searchByText(buildGoogleTextSearchRequest(query, nearLat, nearLng)),
+                GOOGLE_TASK_TIMEOUT_MS,
+                TimeUnit.MILLISECONDS
+            )
+            parseGoogleSearchResponse(response)
+        }.getOrElse { err ->
+            PlaceSearchResult.Error(googleErrorMessage(err))
+        }
     }
 
     fun parseTencentSearchResponse(text: String): PlaceSearchResult {
@@ -323,10 +483,12 @@ object PlaceSearcher {
         tencentKey: String,
         nearLat: Double,
         nearLng: Double,
-        baiduKey: String = ""
+        baiduKey: String = "",
+        googlePlacesKey: String = "",
+        placesContext: Context? = null
     ): PlaceSearchResult = withContext(Dispatchers.IO) {
         if (query.isBlank()) return@withContext PlaceSearchResult.Success(emptyList())
-        missingKeyMessage(source, amapKey, tencentKey, baiduKey)?.let {
+        missingKeyMessage(source, amapKey, tencentKey, baiduKey, googlePlacesKey)?.let {
             return@withContext PlaceSearchResult.Error(it)
         }
 
@@ -339,11 +501,22 @@ object PlaceSearcher {
             if (lastRequestMs.compareAndSet(prev, now)) break
         }
 
+        if (source == SearchSource.GOOGLE) {
+            return@withContext searchGoogle(
+                query = query,
+                googleKey = googlePlacesKey,
+                nearLat = nearLat,
+                nearLng = nearLng,
+                context = placesContext
+            )
+        }
+
         val url = when (source) {
             SearchSource.TENCENT -> buildTencentSearchUrl(query, tencentKey, nearLat, nearLng)
             SearchSource.AMAP -> buildAmapSearchUrl(query, amapKey, nearLat, nearLng)
             SearchSource.BAIDU -> buildBaiduSearchUrl(query, baiduKey, nearLat, nearLng)
             SearchSource.NOMINATIM -> buildNominatimUrl(query)
+            SearchSource.GOOGLE -> error("Google source is handled by the SDK adapter")
         }
         runCatching {
             val (code, body) = httpGet(url)
@@ -370,6 +543,7 @@ object PlaceSearcher {
                     }
                 }
                 SearchSource.NOMINATIM -> parseNominatimSearchResponse(body)
+                SearchSource.GOOGLE -> error("Google source is handled by the SDK adapter")
             }
         }.getOrElse { err ->
             PlaceSearchResult.Error(err.message ?: "网络连接失败")

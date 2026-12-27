@@ -173,6 +173,17 @@ object AeroLocRepository {
     private val _baiduApiKey = MutableStateFlow("")
     val baiduApiKey: StateFlow<String> = _baiduApiKey.asStateFlow()
 
+    // Google Maps Platform credentials remain local UI data and are never
+    // included in MockConfig snapshots or RemotePreferences.
+    private val _googleMapsApiKey = MutableStateFlow("")
+    val googleMapsApiKey: StateFlow<String> = _googleMapsApiKey.asStateFlow()
+
+    private val _googlePlacesApiKey = MutableStateFlow("")
+    val googlePlacesApiKey: StateFlow<String> = _googlePlacesApiKey.asStateFlow()
+
+    private val _googleSharedKeyMode = MutableStateFlow(false)
+    val googleSharedKeyMode: StateFlow<Boolean> = _googleSharedKeyMode.asStateFlow()
+
     fun init(context: Context) {
         val app = context.applicationContext
         appContext = app
@@ -1240,6 +1251,50 @@ object AeroLocRepository {
         appContext?.let { getLocalUiPrefs(it)?.edit()?.putString(ConfigKeys.KEY_BAIDU_API_KEY, trimmed)?.apply() }
     }
 
+    /** Returns the Map Tiles key under the current independent/shared mode. */
+    fun googleMapsKey(): String {
+        if (!_googleSharedKeyMode.value) return _googleMapsApiKey.value
+        return _googleMapsApiKey.value.ifBlank { _googlePlacesApiKey.value }
+    }
+
+    /** Returns the Places key under the current independent/shared mode. */
+    fun googlePlacesKey(): String {
+        if (!_googleSharedKeyMode.value) return _googlePlacesApiKey.value
+        return _googleMapsApiKey.value.ifBlank { _googlePlacesApiKey.value }
+    }
+
+    fun effectiveGoogleMapsApiKey(): String = googleMapsKey()
+    fun effectiveGooglePlacesApiKey(): String = googlePlacesKey()
+
+    fun setGoogleMapsApiKey(key: String) {
+        val trimmed = key.trim()
+        _googleMapsApiKey.value = trimmed
+        appContext?.let { context ->
+            getLocalUiPrefs(context)?.let { prefs ->
+                GoogleApiKeyStore(prefs).write(GoogleApiKeyStore.Slot.MAPS, trimmed)
+            }
+        }
+    }
+
+    fun setGooglePlacesApiKey(key: String) {
+        val trimmed = key.trim()
+        _googlePlacesApiKey.value = trimmed
+        appContext?.let { context ->
+            getLocalUiPrefs(context)?.let { prefs ->
+                GoogleApiKeyStore(prefs).write(GoogleApiKeyStore.Slot.PLACES, trimmed)
+            }
+        }
+    }
+
+    fun setGoogleSharedKeyMode(shared: Boolean) {
+        _googleSharedKeyMode.value = shared
+        appContext?.let { context ->
+            getLocalUiPrefs(context)?.edit()
+                ?.putBoolean(ConfigKeys.KEY_GOOGLE_SHARED_KEY_MODE, shared)
+                ?.apply()
+        }
+    }
+
     fun addFavorite(name: String, lat: Double, lng: Double, alt: Double) {
         if (!CoordValidator.isValidLat(lat) || !CoordValidator.isValidLng(lng)) return
         val safeAlt = CoordValidator.sanitizeAlt(alt)
@@ -1309,7 +1364,7 @@ object AeroLocRepository {
         }.getOrDefault(CoordSystem.WGS84)
 
         val tileId = prefs.getString(ConfigKeys.KEY_TILE_PROVIDER, TileProvider.AMAP_STANDARD.id)
-        _tileProvider.value = TileProvider.entries.firstOrNull { it.id == tileId } ?: TileProvider.AMAP_STANDARD
+        _tileProvider.value = TileProvider.fromPersistedId(tileId) ?: TileProvider.AMAP_STANDARD
 
         _routeSpeedMps.value = prefs.getFloat(ConfigKeys.KEY_SPEED_MPS, 1.4f)
             .let { if (it.isFinite()) it.coerceIn(0.5f, 40f) else 1.4f }
@@ -1321,12 +1376,22 @@ object AeroLocRepository {
         _joystickSizeDp.value = prefs.getFloat(ConfigKeys.KEY_JOYSTICK_SIZE, 148f)
             .let { if (it.isFinite()) it.coerceIn(112f, 200f) else 148f }
         _darkModeOverride.value = prefs.getInt(ConfigKeys.KEY_DARK_MODE_OVERRIDE, -1)
-        _defaultSearchProvider.value = runCatching {
-            SearchProvider.valueOf(prefs.getString(ConfigKeys.KEY_DEFAULT_SEARCH_PROVIDER, SearchProvider.TENCENT.name)!!)
-        }.getOrDefault(SearchProvider.TENCENT)
+        _defaultSearchProvider.value = SearchProvider.fromPersistedValue(
+            prefs.getString(ConfigKeys.KEY_DEFAULT_SEARCH_PROVIDER, SearchProvider.TENCENT.name)
+        ) ?: SearchProvider.TENCENT
         _amapApiKey.value = prefs.getString(ConfigKeys.KEY_AMAP_API_KEY, "").orEmpty().trim()
         _tencentApiKey.value = prefs.getString(ConfigKeys.KEY_TENCENT_API_KEY, "").orEmpty().trim()
         _baiduApiKey.value = prefs.getString(ConfigKeys.KEY_BAIDU_API_KEY, "").orEmpty().trim()
+
+        // Google credentials are local-only. Secure values are preferred, and
+        // legacy plain values are migrated into Android Keystore when present.
+        val googleKeyStore = GoogleApiKeyStore(prefs)
+        _googleMapsApiKey.value = googleKeyStore.read(GoogleApiKeyStore.Slot.MAPS)
+        _googlePlacesApiKey.value = googleKeyStore.read(GoogleApiKeyStore.Slot.PLACES)
+        _googleSharedKeyMode.value = prefs.getBoolean(ConfigKeys.KEY_GOOGLE_SHARED_KEY_MODE, false)
+        if (prefs.getInt(ConfigKeys.KEY_LOCAL_UI_SCHEMA_VERSION, 0) < ConfigKeys.LOCAL_UI_SCHEMA_VERSION) {
+            prefs.edit().putInt(ConfigKeys.KEY_LOCAL_UI_SCHEMA_VERSION, ConfigKeys.LOCAL_UI_SCHEMA_VERSION).apply()
+        }
 
         val favJson = prefs.getString(ConfigKeys.KEY_FAVORITES_JSON, null)
         if (!favJson.isNullOrBlank()) {

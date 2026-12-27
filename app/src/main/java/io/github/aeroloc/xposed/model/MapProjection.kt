@@ -17,13 +17,15 @@ data class TileCoord(val z: Int, val x: Int, val y: Int)
 
 /**
  * Pure-Kotlin tile map projection engine supporting:
- * - Standard Web Mercator (EPSG:3857) for AMap (XYZ), Tencent (TMS), and OpenStreetMap (XYZ)
+ * - Standard Web Mercator (EPSG:3857) for AMap (XYZ), Tencent (TMS), OpenStreetMap (XYZ), and Google Roadmap
  * - Baidu Clarke-1866 Ellipsoidal Mercator (BD09MC) for Baidu Map (BD-09)
  *
  * World coordinates are expressed in CSS pixels (256.0 CSS px per tile at integer zoom [z]).
  */
 object MapProjection {
     const val TILE_SIZE = 256.0
+    /** Stable provider id used by the Google Maps Platform Map Tiles integration. */
+    const val GOOGLE_ROADMAP_PROVIDER_ID = "google_roadmap"
     private const val MAX_LAT = 85.0511287798
     private const val BAIDU_R = 6378206.0
     private const val BAIDU_R_MINOR = 6356584.314245179
@@ -31,7 +33,8 @@ object MapProjection {
 
     fun minZoom(provider: TileProvider): Int = when (provider) {
         TileProvider.BAIDU_STANDARD -> 3
-        else -> 2
+        // Google Roadmap supports the complete global pyramid from z0.
+        else -> if (provider.id == GOOGLE_ROADMAP_PROVIDER_ID) 0 else 2
     }
 
     fun maxZoom(provider: TileProvider): Int = when (provider) {
@@ -39,6 +42,7 @@ object MapProjection {
         TileProvider.AMAP_STANDARD -> 18
         TileProvider.TENCENT_STANDARD -> 18
         TileProvider.BAIDU_STANDARD -> 19
+        else -> if (provider.id == GOOGLE_ROADMAP_PROVIDER_ID) 22 else 19
     }
 
     fun wgs84ToTileDatum(lat: Double, lng: Double, provider: TileProvider): LatLng = when {
@@ -120,6 +124,10 @@ object MapProjection {
     }
 
     fun buildTileUrl(provider: TileProvider, z: Int, tx: Int, ty: Int): String? {
+        // Google Roadmap URLs are session-scoped and must be produced by
+        // GoogleMapTilesClient after createSession. Returning null here keeps
+        // callers from accidentally issuing an unauthenticated or stale URL.
+        if (provider.id == GOOGLE_ROADMAP_PROVIDER_ID) return null
         return when (provider) {
             TileProvider.BAIDU_STANDARD -> {
                 val sub = Math.floorMod(tx + ty, 4)
@@ -148,6 +156,9 @@ object MapProjection {
                 val wx = Math.floorMod(tx, n)
                 "https://tile.openstreetmap.org/$z/$wx/$ty.png"
             }
+            // Kept explicit for exhaustive enum handling. Session-scoped URLs
+            // are returned by GoogleMapTilesClient instead.
+            TileProvider.GOOGLE_ROADMAP -> null
         }
     }
 
@@ -156,6 +167,7 @@ object MapProjection {
         TileProvider.AMAP_STANDARD -> "© AutoNavi / 高德地图"
         TileProvider.TENCENT_STANDARD -> "© 腾讯地图"
         TileProvider.BAIDU_STANDARD -> "© 百度地图"
+        else -> if (provider.id == GOOGLE_ROADMAP_PROVIDER_ID) "© Google" else ""
     }
 
     private fun formatBaiduIndex(index: Int): String =

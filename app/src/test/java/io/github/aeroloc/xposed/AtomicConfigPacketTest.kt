@@ -28,6 +28,7 @@ class AtomicConfigPacketTest {
             bearing = 123.4f,
             jitterEnabled = false,
             targetPackages = setOf("com.example.maps", "com.example.social"),
+            gmsPassthroughPackages = setOf("com.example.fused"),
             blockCellInfo = true,
             blockWifiScan = false,
             blockNmea = false,
@@ -53,6 +54,7 @@ class AtomicConfigPacketTest {
         assertEquals(original.bearing, decoded.bearing, 1e-4f)
         assertEquals(original.jitterEnabled, decoded.jitterEnabled)
         assertEquals(original.targetPackages, decoded.targetPackages)
+        assertEquals(original.gmsPassthroughPackages, decoded.gmsPassthroughPackages)
         assertEquals(original.blockCellInfo, decoded.blockCellInfo)
         assertEquals(original.blockWifiScan, decoded.blockWifiScan)
         assertEquals(original.blockNmea, decoded.blockNmea)

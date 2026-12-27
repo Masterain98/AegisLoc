@@ -218,23 +218,37 @@ fun AppsScreen(
                     )
                 }
                 .sortedWith(
-                    compareByDescending<InstalledAppInfo> { config.targetPackages.contains(it.packageName) }
+                    compareByDescending<InstalledAppInfo> {
+                        config.targetPackages.contains(it.packageName) ||
+                            config.gmsPassthroughPackages.contains(it.packageName)
+                    }
                         .thenBy { it.appName.lowercase(Locale.getDefault()) }
                 )
         }
     }
 
-    val filteredApps = remember(installedApps, searchQuery, showSystemApps, config.targetPackages) {
+    val filteredApps = remember(
+        installedApps,
+        searchQuery,
+        showSystemApps,
+        config.targetPackages,
+        config.gmsPassthroughPackages
+    ) {
         val q = searchQuery.trim().lowercase(Locale.getDefault())
         installedApps
             .filter { app ->
-                (showSystemApps || !app.isSystem || config.targetPackages.contains(app.packageName)) &&
+                (showSystemApps || !app.isSystem ||
+                    config.targetPackages.contains(app.packageName) ||
+                    config.gmsPassthroughPackages.contains(app.packageName)) &&
                     (q.isEmpty() ||
                         app.appName.lowercase(Locale.getDefault()).contains(q) ||
                         app.packageName.lowercase(Locale.getDefault()).contains(q))
             }
             .sortedWith(
-                compareByDescending<InstalledAppInfo> { config.targetPackages.contains(it.packageName) }
+                compareByDescending<InstalledAppInfo> {
+                    config.targetPackages.contains(it.packageName) ||
+                        config.gmsPassthroughPackages.contains(it.packageName)
+                }
                     .thenBy { it.appName.lowercase(Locale.getDefault()) }
             )
     }
@@ -251,7 +265,7 @@ fun AppsScreen(
         // 1. Search, Refresh & System App Toggle
         item(key = "app_filter") {
             CouiGroup(
-                title = "目标应用分流 (${config.targetPackages.size} 已生效)",
+                title = "应用分流 (${config.targetPackages.size + config.gmsPassthroughPackages.size} 已生效)",
                 colors = pageColors
             ) {
                 Row(
@@ -341,7 +355,13 @@ fun AppsScreen(
                     isLast -> RoundedCornerShape(bottomStart = 22.dp, bottomEnd = 22.dp)
                     else -> RoundedCornerShape(0.dp)
                 }
-                val isTargeted = config.targetPackages.contains(app.packageName)
+                val isVirtualTarget = config.targetPackages.contains(app.packageName)
+                val isGmsPassthrough = config.gmsPassthroughPackages.contains(app.packageName)
+                val policyLabel = when {
+                    isGmsPassthrough -> "GMS 透传"
+                    isVirtualTarget -> "虚拟定位"
+                    else -> "未选择"
+                }
                 val override = config.appOverrides[app.packageName]
 
                 Column(
@@ -388,6 +408,7 @@ fun AppsScreen(
                                 CouiButton(
                                     style = CouiButtonStyle.Transparent,
                                     contentPadding = PaddingValues(0.dp),
+                                    enabled = !isGmsPassthrough,
                                     onClick = {
                                         editingPkg = app.packageName
                                         editingAppName = app.appName
@@ -421,12 +442,34 @@ fun AppsScreen(
                                         tint = if (override != null) MaterialTheme.colorScheme.primary else pageColors.summary
                                     )
                                 }
-                                CouiSwitch(
-                                    checked = isTargeted,
-                                    onCheckedChange = { checked ->
-                                        AeroLocRepository.toggleTargetPackage(app.packageName, checked)
+                                CouiButton(
+                                    style = CouiButtonStyle.Transparent,
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                    onClick = {
+                                        when {
+                                            isGmsPassthrough -> AeroLocRepository.toggleGmsPassthroughPackage(
+                                                app.packageName,
+                                                false
+                                            )
+                                            isVirtualTarget -> AeroLocRepository.toggleGmsPassthroughPackage(
+                                                app.packageName,
+                                                true
+                                            )
+                                            else -> AeroLocRepository.toggleTargetPackage(app.packageName, true)
+                                        }
                                     }
-                                )
+                                ) {
+                                    Text(
+                                        text = policyLabel,
+                                        color = when {
+                                            isGmsPassthrough -> MaterialTheme.colorScheme.primary
+                                            isVirtualTarget -> pageColors.title
+                                            else -> pageColors.summary
+                                        },
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = if (isGmsPassthrough || isVirtualTarget) FontWeight.Medium else FontWeight.Normal
+                                    )
+                                }
                             }
                         }
                     )

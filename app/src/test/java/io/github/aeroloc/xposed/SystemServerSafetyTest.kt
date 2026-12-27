@@ -171,6 +171,38 @@ class SystemServerSafetyTest {
     }
 
     @Test
+    fun gmsPassthroughPolicy_isIndependentAndRequiresEnabledConfig() {
+        val packageName = "com.example.gmsclient"
+        val config = HookConfigSnapshot(
+            enabled = true,
+            targetPackages = setOf("com.example.virtual"),
+            gmsPassthroughPackages = setOf(packageName)
+        )
+
+        assertTrue(config.isGmsPassthrough(packageName))
+        assertFalse(config.isGmsPassthrough("com.example.virtual"))
+        assertFalse(config.isGmsPassthrough(null))
+        assertFalse(config.copy(enabled = false).isGmsPassthrough(packageName))
+    }
+
+    @Test
+    fun gmsAuxiliaryInputs_areRealOnlyForSharedGmsEngineWithPassthroughApps() {
+        val enabled = HookConfigSnapshot(
+            enabled = true,
+            gmsPassthroughPackages = setOf("com.example.fused")
+        )
+        assertTrue(SystemServerHooks.shouldPassThroughGmsAuxiliaryInput(enabled, "com.google.android.gms"))
+        assertFalse(SystemServerHooks.shouldPassThroughGmsAuxiliaryInput(enabled, "com.example.fused"))
+        assertFalse(SystemServerHooks.shouldPassThroughGmsAuxiliaryInput(enabled, "com.example.virtual"))
+        assertFalse(
+            SystemServerHooks.shouldPassThroughGmsAuxiliaryInput(
+                enabled.copy(gmsPassthroughPackages = emptySet()),
+                "com.google.android.gms"
+            )
+        )
+    }
+
+    @Test
     fun pixelCameraMetadata_readsValidNmeaAndRejectsInvalidFixes() {
         val report = "\$GNGGA,001043.00,4404.14036,N,12118.85961,W,1,12,0.98,1113.0,M,-21.3,M*47\r\n"
         val fix = GnssNmea.parseFix(report)!!

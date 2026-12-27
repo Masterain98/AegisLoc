@@ -614,8 +614,28 @@ object AeroLocRepository {
     fun toggleTargetPackage(packageName: String, enabled: Boolean) {
         updateConfig { current ->
             val updated = current.targetPackages.toMutableSet()
-            if (enabled) updated.add(packageName) else updated.remove(packageName)
-            current.copy(targetPackages = updated)
+            val passthrough = current.gmsPassthroughPackages.toMutableSet()
+            if (enabled) {
+                updated.add(packageName)
+                passthrough.remove(packageName)
+            } else {
+                updated.remove(packageName)
+            }
+            current.copy(targetPackages = updated, gmsPassthroughPackages = passthrough)
+        }
+    }
+
+    fun toggleGmsPassthroughPackage(packageName: String, enabled: Boolean) {
+        updateConfig { current ->
+            val targets = current.targetPackages.toMutableSet()
+            val passthrough = current.gmsPassthroughPackages.toMutableSet()
+            if (enabled) {
+                passthrough.add(packageName)
+                targets.remove(packageName)
+            } else {
+                passthrough.remove(packageName)
+            }
+            current.copy(targetPackages = targets, gmsPassthroughPackages = passthrough)
         }
     }
 
@@ -624,7 +644,10 @@ object AeroLocRepository {
         updateConfig { current ->
             val nextOverrides = current.appOverrides.toMutableMap()
             nextOverrides[safe.packageName] = safe
-            val nextTargets = current.targetPackages.toMutableSet().apply { add(safe.packageName) }
+            val nextTargets = current.targetPackages.toMutableSet()
+            if (!current.gmsPassthroughPackages.contains(safe.packageName)) {
+                nextTargets.add(safe.packageName)
+            }
             current.copy(targetPackages = nextTargets, appOverrides = nextOverrides)
         }
     }
@@ -810,6 +833,7 @@ object AeroLocRepository {
                 bearing = live?.bearing ?: prefs.getFloat(ConfigKeys.KEY_BEARING, 0f),
                 jitterEnabled = prefs.getBoolean(ConfigKeys.KEY_JITTER_ENABLED, true),
                 targetPackages = prefs.getStringSet(ConfigKeys.KEY_TARGET_PACKAGES, emptySet())?.toSet() ?: emptySet(),
+                gmsPassthroughPackages = prefs.getStringSet(ConfigKeys.KEY_GMS_PASSTHROUGH_PACKAGES, emptySet())?.toSet() ?: emptySet(),
                 blockCellInfo = prefs.getBoolean(ConfigKeys.KEY_BLOCK_CELL_INFO, true),
                 blockWifiScan = prefs.getBoolean(ConfigKeys.KEY_BLOCK_WIFI_SCAN, true),
                 blockNmea = prefs.getBoolean(ConfigKeys.KEY_BLOCK_NMEA, true),

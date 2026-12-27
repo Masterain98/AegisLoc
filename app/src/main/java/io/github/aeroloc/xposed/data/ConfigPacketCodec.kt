@@ -49,6 +49,10 @@ object ConfigPacketCodec {
         safe.targetPackages.forEach { pkgs.put(it) }
         obj.put("targetPackages", pkgs)
 
+        val gmsPassthrough = JSONArray()
+        safe.gmsPassthroughPackages.forEach { gmsPassthrough.put(it) }
+        obj.put("gmsPassthroughPackages", gmsPassthrough)
+
         val overridesObj = JSONObject()
         safe.appOverrides.forEach { (pkg, ov) ->
             val ovObj = JSONObject()
@@ -101,6 +105,15 @@ object ConfigPacketCodec {
                 }
             }
 
+            val gmsPassthroughPackages = HashSet<String>()
+            val gmsArr = obj.optJSONArray("gmsPassthroughPackages")
+            if (gmsArr != null) {
+                for (i in 0 until gmsArr.length()) {
+                    val pkg = gmsArr.optString(i, "")
+                    if (pkg.isNotBlank()) gmsPassthroughPackages.add(pkg)
+                }
+            }
+
             val overrides = HashMap<String, AppOverride>()
             val ovObj = obj.optJSONObject("appOverrides")
             if (ovObj != null) {
@@ -132,6 +145,7 @@ object ConfigPacketCodec {
                 bearing = CoordValidator.sanitizeBearing(brg),
                 jitterEnabled = obj.optBoolean("jitterEnabled", true),
                 targetPackages = targets,
+                gmsPassthroughPackages = gmsPassthroughPackages,
                 blockCellInfo = obj.optBoolean("blockCellInfo", true),
                 blockWifiScan = obj.optBoolean("blockWifiScan", true),
                 blockNmea = obj.optBoolean("blockNmea", true),

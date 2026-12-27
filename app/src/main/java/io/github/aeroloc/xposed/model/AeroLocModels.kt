@@ -79,6 +79,7 @@ data class MockConfig(
     val bearing: Float = 0f,
     val jitterEnabled: Boolean = true,
     val targetPackages: Set<String> = emptySet(),
+    val gmsPassthroughPackages: Set<String> = emptySet(),
     val blockCellInfo: Boolean = true,
     val blockWifiScan: Boolean = true,
     val blockNmea: Boolean = true,

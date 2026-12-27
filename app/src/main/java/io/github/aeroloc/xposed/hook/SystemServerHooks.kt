@@ -1285,6 +1285,18 @@ object SystemServerHooks {
         versionCode == HookConfigSnapshot.PIXEL_CAMERA_VERSION_CODE
 
     /**
+     * GMS is the shared network/location engine for selected passthrough apps.
+     * Keep its raw Wi-Fi and cell inputs real while the per-WorkSource location
+     * delivery boundary still decides which client may receive the real result.
+     */
+    internal fun shouldPassThroughGmsAuxiliaryInput(
+        config: HookConfigSnapshot,
+        packageName: String?
+    ): Boolean = config.enabled &&
+        packageName == GMS_PACKAGE &&
+        config.gmsPassthroughPackages.isNotEmpty()
+
+    /**
      * Keep the normal spoofing path for camera builds whose obfuscated hooks are not supported.
      * The camera process performs the same version check before using its hooks. A missing
      * package-manager result is treated as unsupported, which is the safe behavior for the
@@ -1303,6 +1315,10 @@ object SystemServerHooks {
         packageName: String?,
         serviceInstance: Any? = null
     ): Boolean {
+        // GMS result passthrough is an independent policy. A selected package must
+        // never be fed into the virtual-location synthesizer, even if stale config
+        // still contains it in the legacy targetPackages set.
+        if (config.isGmsPassthrough(packageName)) return false
         if (config.usesPixelCameraGps(packageName)) {
             if (shouldKeepPixelCameraAsSpoofTarget(config, packageName, pixelCameraVersionCode(serviceInstance))) {
                 return true
@@ -1487,11 +1503,15 @@ object SystemServerHooks {
             val knownPkgIdx = resolveKnownPackageParamIndex(method, skipFirstStringIfProvider = false)
             specs.add(HookSpec(hookIdFor(method), method, XposedInterface.Hooker { chain ->
                 val cfg = configState.snapshot
-                if (!cfg.enabled || !cfg.blockCellInfo || cfg.targetPackages.isEmpty()) {
+                if (!cfg.enabled || !cfg.blockCellInfo ||
+                    (cfg.targetPackages.isEmpty() && cfg.gmsPassthroughPackages.isEmpty())
+                ) {
                     return@Hooker chain.proceed()
                 }
                 val callerPkg = extractPackageFromTelephonyArgs(chain.thisObject, chain.args, cfg, knownPkgIdx)
-                if (isTargetForSystemServer(cfg, callerPkg, chain.thisObject)) {
+                if (isTargetForSystemServer(cfg, callerPkg, chain.thisObject) &&
+                    !shouldPassThroughGmsAuxiliaryInput(cfg, callerPkg)
+                ) {
                     val retGuard = HookReturnGuards.resolveBooleanDenyValue(method.returnType)
                     if (retGuard.handled) {
                         return@Hooker retGuard.value
@@ -1647,7 +1667,9 @@ object SystemServerHooks {
                 if (!cfg.enabled || !cfg.blockWifiScan) return@Hooker chain.proceed()
 
                 val callerPkg = extractPackageNameFromArgs(chain.thisObject, chain.args, cfg, knownPkgIdx)
-                if (isTargetForSystemServer(cfg, callerPkg, chain.thisObject)) {
+                if (isTargetForSystemServer(cfg, callerPkg, chain.thisObject) &&
+                    !shouldPassThroughGmsAuxiliaryInput(cfg, callerPkg)
+                ) {
                     val original = chain.proceed()
                     val sanitized = sanitizeScanResults(original, method.returnType)
                     if (sanitized != null) {
@@ -1679,7 +1701,10 @@ object SystemServerHooks {
                 if (!cfg.enabled || !cfg.blockWifiScan) return@Hooker chain.proceed()
 
                 val callerPkg = extractPackageNameFromArgs(chain.thisObject, chain.args, cfg, knownPkgIdx)
-                if (isTargetForSystemServer(cfg, callerPkg, chain.thisObject) && HookReturnGuards.isWifiInfoReturnType(method.returnType)) {
+                if (isTargetForSystemServer(cfg, callerPkg, chain.thisObject) &&
+                    !shouldPassThroughGmsAuxiliaryInput(cfg, callerPkg) &&
+                    HookReturnGuards.isWifiInfoReturnType(method.returnType)
+                ) {
                     val sanitized = createSanitizedWifiInfo(wifiClass.classLoader)
                     if (sanitized != null) {
                         val coord = cfg.resolveCoord(callerPkg)
@@ -1954,11 +1979,22 @@ object SystemServerHooks {
                 ?: findMethodInHierarchy(ws.javaClass, "getName", Int::class.javaPrimitiveType!!)
                 ?: return@runCatching null
             val count = (sizeMethod.invoke(ws) as? Int) ?: 0
-            for (i in 0 until count) {
-                val wsPkg = getPkgMethod.invoke(ws, i) as? String
-                if (shouldPrioritizePixelCameraWorkSource(cfg, wsPkg, pixelCameraVersionCode(serviceInstance)) ||
-                    isTargetForSystemServer(cfg, wsPkg)
-                ) return@runCatching wsPkg
+            val packages = (0 until count)
+                .mapNotNull { i -> getPkgMethod.invoke(ws, i) as? String }
+                .distinct()
+            // A WorkSource may represent several clients. Only a single selected
+            // passthrough package is safe to expose to the real fused/network path.
+            val passthroughPackages = packages.filter { cfg.isGmsPassthrough(it) }
+            if (passthroughPackages.size == 1 && packages.size == 1) {
+                return@runCatching passthroughPackages.single()
+            }
+            // Preserve the existing version-gated Camera provider exception. It is
+            // independent from the generic GMS passthrough policy.
+            if (packages.size == 1) {
+                val onlyPackage = packages.single()
+                if (shouldPrioritizePixelCameraWorkSource(cfg, onlyPackage, pixelCameraVersionCode(serviceInstance)) ||
+                    isTargetForSystemServer(cfg, onlyPackage)
+                ) return@runCatching onlyPackage
             }
             null
         }.getOrNull()

@@ -21,6 +21,7 @@ object ConfigKeys {
     const val KEY_BEARING = "bearing"
     const val KEY_JITTER_ENABLED = "jitter_enabled"
     const val KEY_TARGET_PACKAGES = "target_packages"
+    const val KEY_GMS_PASSTHROUGH_PACKAGES = "gms_passthrough_packages"
     const val KEY_BLOCK_CELL_INFO = "block_cell_info"
     const val KEY_BLOCK_WIFI_SCAN = "block_wifi_scan"
     const val KEY_BLOCK_NMEA = "block_nmea"

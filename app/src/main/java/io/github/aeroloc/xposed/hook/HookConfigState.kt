@@ -24,6 +24,7 @@ data class HookConfigSnapshot(
     val bearing: Float = 0f,
     val jitterEnabled: Boolean = true,
     val targetPackages: Set<String> = emptySet(),
+    val gmsPassthroughPackages: Set<String> = emptySet(),
     val blockCellInfo: Boolean = true,
     val blockWifiScan: Boolean = true,
     val blockNmea: Boolean = true,
@@ -59,6 +60,9 @@ data class HookConfigSnapshot(
 
     fun isTarget(packageName: String?): Boolean = isTargetAt(packageName, System.currentTimeMillis())
 
+    fun isGmsPassthrough(packageName: String?): Boolean =
+        enabled && !packageName.isNullOrEmpty() && gmsPassthroughPackages.contains(packageName)
+
     internal fun usesPixelCameraGps(packageName: String?): Boolean =
         enabled && pixelCameraRealGps && packageName == PIXEL_CAMERA_PACKAGE
 
@@ -67,6 +71,7 @@ data class HookConfigSnapshot(
 
     internal fun isTargetAt(packageName: String?, nowMs: Long): Boolean {
         if (!enabled || packageName.isNullOrEmpty() || packageName == SELF_PACKAGE) return false
+        if (isGmsPassthrough(packageName)) return false
         if (usesPixelCameraGps(packageName)) return false
         if (targetPackages.contains(packageName)) return true
         return isSystemNlpSpoofingActive(nowMs) &&
@@ -199,6 +204,7 @@ class HookConfigState {
                 bearing = CoordValidator.sanitizeBearing(prefs.getFloat(ConfigKeys.KEY_BEARING, 0f)),
                 jitterEnabled = prefs.getBoolean(ConfigKeys.KEY_JITTER_ENABLED, true),
                 targetPackages = prefs.getStringSet(ConfigKeys.KEY_TARGET_PACKAGES, emptySet())?.toSet() ?: emptySet(),
+                gmsPassthroughPackages = prefs.getStringSet(ConfigKeys.KEY_GMS_PASSTHROUGH_PACKAGES, emptySet())?.toSet() ?: emptySet(),
                 blockCellInfo = prefs.getBoolean(ConfigKeys.KEY_BLOCK_CELL_INFO, true),
                 blockWifiScan = prefs.getBoolean(ConfigKeys.KEY_BLOCK_WIFI_SCAN, true),
                 blockNmea = prefs.getBoolean(ConfigKeys.KEY_BLOCK_NMEA, true),
@@ -266,6 +272,9 @@ class HookConfigState {
                 )
                 key == ConfigKeys.KEY_TARGET_PACKAGES -> cur.copy(
                     targetPackages = prefs.getStringSet(ConfigKeys.KEY_TARGET_PACKAGES, emptySet())?.toSet() ?: emptySet()
+                )
+                key == ConfigKeys.KEY_GMS_PASSTHROUGH_PACKAGES -> cur.copy(
+                    gmsPassthroughPackages = prefs.getStringSet(ConfigKeys.KEY_GMS_PASSTHROUGH_PACKAGES, emptySet())?.toSet() ?: emptySet()
                 )
                 key == ConfigKeys.KEY_BLOCK_CELL_INFO -> cur.copy(
                     blockCellInfo = prefs.getBoolean(ConfigKeys.KEY_BLOCK_CELL_INFO, cur.blockCellInfo)
@@ -344,6 +353,7 @@ class HookConfigState {
             bearing = parsed.bearing,
             jitterEnabled = parsed.jitterEnabled,
             targetPackages = parsed.targetPackages,
+            gmsPassthroughPackages = parsed.gmsPassthroughPackages,
             blockCellInfo = parsed.blockCellInfo,
             blockWifiScan = parsed.blockWifiScan,
             blockNmea = parsed.blockNmea,
@@ -409,6 +419,7 @@ class HookConfigState {
             out["cfg_brg"] = s.bearing
             out["cfg_jitter"] = s.jitterEnabled
             out["cfg_targets"] = ArrayList(s.targetPackages)
+            out["cfg_gms_passthrough"] = ArrayList(s.gmsPassthroughPackages)
             out["cfg_cell"] = s.blockCellInfo
             out["cfg_wifi"] = s.blockWifiScan
             out["cfg_nmea"] = s.blockNmea
@@ -432,6 +443,10 @@ class HookConfigState {
                 ?.mapNotNull { it as? String }
                 ?.toSet()
                 ?: emptySet()
+            val rawGmsPassthrough = (saved["cfg_gms_passthrough"] as? List<*>)
+                ?.mapNotNull { it as? String }
+                ?.toSet()
+                ?: emptySet()
             val rawOverrides = (saved["cfg_overrides"] as? Map<*, *>).orEmpty()
             val parsedOverrides = HashMap<String, OverrideCoord>()
             rawOverrides.forEach { (k, v) ->
@@ -451,6 +466,7 @@ class HookConfigState {
                 bearing = CoordValidator.sanitizeBearing(saved["cfg_brg"] as? Float ?: 0f),
                 jitterEnabled = saved["cfg_jitter"] as? Boolean ?: true,
                 targetPackages = rawTargets,
+                gmsPassthroughPackages = rawGmsPassthrough,
                 blockCellInfo = saved["cfg_cell"] as? Boolean ?: true,
                 blockWifiScan = saved["cfg_wifi"] as? Boolean ?: true,
                 blockNmea = saved["cfg_nmea"] as? Boolean ?: true,

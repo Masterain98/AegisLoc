@@ -1,5 +1,6 @@
 package io.github.aeroloc.xposed
 
+import android.location.LocationManager
 import io.github.aeroloc.xposed.hook.BeaconDbWifi
 import io.github.aeroloc.xposed.hook.GnssNmea
 import io.github.aeroloc.xposed.hook.PixelCameraHooks
@@ -93,6 +94,95 @@ class BeaconDbWifiTest {
         assertFalse(PixelCameraHooks.preferWifi(satelliteAccuracy = 80f, wifiAccuracy = 75f, separationMeters = 10.0))
         assertFalse(PixelCameraHooks.preferWifi(satelliteAccuracy = 80f, wifiAccuracy = 40f, separationMeters = 121.0))
         assertFalse(PixelCameraHooks.preferWifi(satelliteAccuracy = null, wifiAccuracy = 40f, separationMeters = 10.0))
+    }
+
+    @Test
+    fun metadataProcessingMethodPreservesGcamProviderValues() {
+        assertEquals(LocationManager.GPS_PROVIDER, PixelCameraHooks.processingMethodFor(LocationManager.GPS_PROVIDER))
+        assertEquals(LocationManager.NETWORK_PROVIDER, PixelCameraHooks.processingMethodFor(LocationManager.NETWORK_PROVIDER))
+        assertEquals(LocationManager.GPS_PROVIDER, PixelCameraHooks.processingMethodFor(null))
+    }
+
+    @Test
+    fun freshFrameworkGpsIsAcceptedWhenNmeaHasNotArrived() {
+        val now = 5_000_000_000L
+        assertTrue(PixelCameraHooks.isFreshFrameworkGps(
+            provider = LocationManager.GPS_PROVIDER,
+            isMock = false,
+            hasAccuracy = true,
+            accuracy = 12f,
+            latitude = 37.0,
+            longitude = -122.0,
+            elapsedRealtimeNanos = now - 1_000_000_000L,
+            nowNanos = now
+        ))
+        assertTrue(PixelCameraHooks.isFrameworkGpsProvider("gps_hardware"))
+        assertFalse(PixelCameraHooks.isFrameworkGpsProvider(LocationManager.NETWORK_PROVIDER))
+        assertFalse(PixelCameraHooks.isFreshFrameworkGps(
+            provider = LocationManager.GPS_PROVIDER,
+            isMock = true,
+            hasAccuracy = true,
+            accuracy = 12f,
+            latitude = 37.0,
+            longitude = -122.0,
+            elapsedRealtimeNanos = now - 1_000_000_000L,
+            nowNanos = now
+        ))
+    }
+
+    @Test
+    fun freshFrameworkNetworkAcceptsOnlyNonMockNetworkOrFusedLocations() {
+        val now = 5_000_000_000L
+        assertTrue(PixelCameraHooks.isFreshFrameworkNetwork(
+            provider = LocationManager.NETWORK_PROVIDER,
+            isMock = false,
+            hasAccuracy = true,
+            accuracy = 50f,
+            latitude = 32.0,
+            longitude = 118.0,
+            elapsedRealtimeNanos = now - 1_000_000_000L,
+            nowNanos = now
+        ))
+        assertTrue(PixelCameraHooks.isFreshFrameworkNetwork(
+            provider = "fused",
+            isMock = false,
+            hasAccuracy = true,
+            accuracy = 20f,
+            latitude = 32.0,
+            longitude = 118.0,
+            elapsedRealtimeNanos = now - 1_000_000_000L,
+            nowNanos = now
+        ))
+        assertFalse(PixelCameraHooks.isFreshFrameworkNetwork(
+            provider = LocationManager.NETWORK_PROVIDER,
+            isMock = true,
+            hasAccuracy = true,
+            accuracy = 50f,
+            latitude = 32.0,
+            longitude = 118.0,
+            elapsedRealtimeNanos = now - 1_000_000_000L,
+            nowNanos = now
+        ))
+    }
+
+    @Test
+    fun gpsRegistrationRestartsAfterProviderRecoveryAndStopsWhenProviderDisappears() {
+        assertEquals(
+            PixelCameraHooks.GpsRegistrationAction.START,
+            PixelCameraHooks.gpsRegistrationAction(providerEnabled = true, gpsRegistered = false)
+        )
+        assertEquals(
+            PixelCameraHooks.GpsRegistrationAction.STOP,
+            PixelCameraHooks.gpsRegistrationAction(providerEnabled = false, gpsRegistered = true)
+        )
+        assertEquals(
+            PixelCameraHooks.GpsRegistrationAction.NONE,
+            PixelCameraHooks.gpsRegistrationAction(providerEnabled = true, gpsRegistered = true)
+        )
+        assertEquals(
+            PixelCameraHooks.GpsRegistrationAction.NONE,
+            PixelCameraHooks.gpsRegistrationAction(providerEnabled = false, gpsRegistered = false)
+        )
     }
 
     @Test

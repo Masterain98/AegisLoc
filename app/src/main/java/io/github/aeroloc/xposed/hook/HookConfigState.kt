@@ -36,6 +36,7 @@ data class HookConfigSnapshot(
     companion object {
         const val SELF_PACKAGE: String = BuildConfig.APPLICATION_ID
         internal const val PIXEL_CAMERA_PACKAGE = "com.google.android.GoogleCamera"
+        internal const val PIXEL_CAMERA_VERSION_CODE = 69858666L
 
         val SYSTEM_NLP_PACKAGES: Set<String> = setOf(
             "com.google.android.gms",

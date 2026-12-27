@@ -62,6 +62,8 @@ object SystemServerHooks {
     private const val LEGACY_VECTOR_MIN_FIXED_CODE = 3120L
     private const val HIT_LOG_INTERVAL_MS = 10_000L
     private const val GMS_PACKAGE = "com.google.android.gms"
+    private const val PIXEL_CAMERA_VERSION_CACHE_MS = 60_000L
+    private const val UNKNOWN_PIXEL_CAMERA_VERSION = Long.MIN_VALUE
     private val NONE = Any()
 
     private val LPM_DEOPTIMIZE_METHODS = setOf(
@@ -116,6 +118,14 @@ object SystemServerHooks {
     private val methodCache = ConcurrentHashMap<MethodKey, Any>()
     private val arityMethodCache = ConcurrentHashMap<ArityMethodKey, Any>()
     private val fieldCache = ConcurrentHashMap<FieldKey, Any>()
+
+    private val pixelCameraVersionLock = Any()
+
+    @Volatile
+    private var cachedPixelCameraVersion: Long = UNKNOWN_PIXEL_CAMERA_VERSION
+
+    @Volatile
+    private var pixelCameraVersionCheckedAtMs: Long = 0L
 
     private val pusherLock = Any()
 
@@ -436,7 +446,7 @@ object SystemServerHooks {
         for ((reg, tracked) in snapshotEntries) {
             if (isInProcessSystemServerRegistration(reg)) continue
             val callerPkg = extractPackageNameFromRegistration(reg, cfg)
-            if (!cfg.isTarget(callerPkg)) continue
+            if (!isTargetForSystemServer(cfg, callerPkg, reg)) continue
             val targetCoord = cfg.resolveCoord(callerPkg)
             val needsReset = shouldResetLastDeliveredLocation(
                 hasDeliveredOnce = tracked.hasDeliveredOnce,
@@ -496,7 +506,7 @@ object SystemServerHooks {
                 continue
             }
             val callerPkg = extractPackageNameFromRegistration(reg, cfg)
-            if (!cfg.isTarget(callerPkg)) continue
+            if (!isTargetForSystemServer(cfg, callerPkg, reg)) continue
             extractOuterLpm(reg)?.let { lpm ->
                 seenLpms.add(lpm)
                 targetLpms[lpm] = java.lang.Boolean.TRUE
@@ -596,7 +606,7 @@ object SystemServerHooks {
         recordTransportMapping(reg)
 
         val callerPkg = extractPackageNameFromRegistration(reg, cfg)
-        if (!cfg.isTarget(callerPkg)) return null
+        if (!isTargetForSystemServer(cfg, callerPkg, reg)) return null
 
         val tracked = synchronized(trackedRegistrations) {
             trackedRegistrations[reg] ?: TrackedRegistration(
@@ -711,7 +721,7 @@ object SystemServerHooks {
 
         val cfg = configState.snapshot
         val callerPkg = extractPackageNameFromRegistration(registration, cfg)
-        if (cfg.enabled && cfg.isTarget(callerPkg) && !tracked.initialPushScheduled) {
+        if (cfg.enabled && isTargetForSystemServer(cfg, callerPkg, registration) && !tracked.initialPushScheduled) {
             tracked.initialPushScheduled = true
             val regRef = WeakReference(registration)
             val targetHandler = resolveFgHandler(classLoader) ?: pusherHandler
@@ -721,7 +731,7 @@ object SystemServerHooks {
                     val regObj = regRef.get() ?: return@postDelayed
                     val latestCfg = configState.snapshot
                     val latestPkg = extractPackageNameFromRegistration(regObj, latestCfg)
-                    if (!latestCfg.enabled || !latestCfg.isTarget(latestPkg)) return@postDelayed
+                    if (!latestCfg.enabled || !isTargetForSystemServer(latestCfg, latestPkg, regObj)) return@postDelayed
                     if (isInProcessSystemServerRegistration(regObj)) return@postDelayed
                     if (!isRegistrationRegistered(regObj)) {
                         trackedRegistrations.remove(regObj)
@@ -785,7 +795,7 @@ object SystemServerHooks {
                 if (!cfg.enabled) return@Hooker chain.proceed()
 
                 val callerPkg = extractPackageNameFromArgs(chain.thisObject, chain.args, cfg)
-                if (cfg.isTarget(callerPkg)) {
+                if (isTargetForSystemServer(cfg, callerPkg, chain.thisObject)) {
                     val providerName = extractProviderName(chain.thisObject)
                     val spoofed = LocationSynthesizer.createLocation(cfg, callerPkg, providerName)
                     logInterceptHit(logger, callerPkg, "LPM.getLastLocation", spoofed.provider, spoofed.latitude, spoofed.longitude)
@@ -807,7 +817,7 @@ object SystemServerHooks {
                 if (!cfg.enabled) return@Hooker chain.proceed()
 
                 val callerPkg = extractPackageNameFromArgs(chain.thisObject, chain.args, cfg)
-                if (cfg.isTarget(callerPkg)) {
+                if (isTargetForSystemServer(cfg, callerPkg, chain.thisObject)) {
                     val providerName = extractProviderName(chain.thisObject)
                     val res = tryHandleGetCurrentLocation(
                         classLoader = classLoader,
@@ -924,7 +934,7 @@ object SystemServerHooks {
                     }
 
                     val callerPkg = extractPackageNameFromRegistration(registration, cfg)
-                    if (!cfg.isTarget(callerPkg)) {
+                    if (!isTargetForSystemServer(cfg, callerPkg, registration)) {
                         if (registration != null) {
                             trackedRegistrations[registration]?.hasDeliveredOnce = false
                         }
@@ -1035,7 +1045,7 @@ object SystemServerHooks {
                     val reg = transportToReg[transport]?.get() ?: return@Hooker chain.proceed()
                     if (isInProcessSystemServerRegistration(reg)) return@Hooker chain.proceed()
                     val callerPkg = extractPackageNameFromRegistration(reg, cfg)
-                    if (!cfg.isTarget(callerPkg)) return@Hooker chain.proceed()
+                    if (!isTargetForSystemServer(cfg, callerPkg, reg)) return@Hooker chain.proceed()
 
                     trackedRegistrations[reg]?.lastDeliveredMs = SystemClock.elapsedRealtime()
                     val providerName = extractProviderName(extractOuterLpm(reg))
@@ -1214,7 +1224,7 @@ object SystemServerHooks {
                     pixelCameraGpsArgs(chain, cfg, knownPkgIdx)?.let { return@Hooker chain.proceed(it) }
                 }
                 val callerPkg = extractPackageNameFromArgs(chain.thisObject, chain.args, cfg, knownPkgIdx)
-                if (cfg.isTarget(callerPkg)) {
+                if (isTargetForSystemServer(cfg, callerPkg, chain.thisObject)) {
                     val providerArg = chain.args.firstOrNull { it is String && it in KNOWN_PROVIDERS } as? String
                     val spoofed = LocationSynthesizer.createLocation(cfg, callerPkg, providerArg)
                     logInterceptHit(logger, callerPkg, "LMS.getLastLocation", spoofed.provider, spoofed.latitude, spoofed.longitude)
@@ -1238,7 +1248,7 @@ object SystemServerHooks {
                     pixelCameraGpsArgs(chain, cfg, knownPkgIdx)?.let { return@Hooker chain.proceed(it) }
                 }
                 val callerPkg = extractPackageNameFromArgs(chain.thisObject, chain.args, cfg, knownPkgIdx)
-                if (cfg.isTarget(callerPkg)) {
+                if (isTargetForSystemServer(cfg, callerPkg, chain.thisObject)) {
                     val providerArg = chain.args.firstOrNull { it is String && it in KNOWN_PROVIDERS } as? String
                     val res = tryHandleGetCurrentLocation(
                         classLoader = classLoader,
@@ -1267,6 +1277,64 @@ object SystemServerHooks {
     ): Boolean = config.usesPixelCameraGps(packageName) &&
         provider != null && provider != LocationManager.GPS_PROVIDER && provider in KNOWN_PROVIDERS
 
+    internal fun shouldPrioritizePixelCameraWorkSource(
+        config: HookConfigSnapshot,
+        packageName: String?,
+        versionCode: Long?
+    ): Boolean = config.usesPixelCameraGps(packageName) &&
+        versionCode == HookConfigSnapshot.PIXEL_CAMERA_VERSION_CODE
+
+    /**
+     * Keep the normal spoofing path for camera builds whose obfuscated hooks are not supported.
+     * The camera process performs the same version check before using its hooks. A missing
+     * package-manager result is treated as unsupported, which is the safe behavior for the
+     * system-server side because it avoids silently exposing a real location.
+     */
+    internal fun shouldKeepPixelCameraAsSpoofTarget(
+        config: HookConfigSnapshot,
+        packageName: String?,
+        versionCode: Long?
+    ): Boolean = config.usesPixelCameraGps(packageName) &&
+        packageName != null && packageName in config.targetPackages &&
+        versionCode != HookConfigSnapshot.PIXEL_CAMERA_VERSION_CODE
+
+    private fun isTargetForSystemServer(
+        config: HookConfigSnapshot,
+        packageName: String?,
+        serviceInstance: Any? = null
+    ): Boolean {
+        if (config.usesPixelCameraGps(packageName)) {
+            if (shouldKeepPixelCameraAsSpoofTarget(config, packageName, pixelCameraVersionCode(serviceInstance))) {
+                return true
+            }
+        }
+        return config.isTarget(packageName)
+    }
+
+    private fun pixelCameraVersionCode(serviceInstance: Any?): Long? = runCatching {
+        val nowMs = SystemClock.elapsedRealtime()
+        val cachedAtMs = pixelCameraVersionCheckedAtMs
+        val cached = cachedPixelCameraVersion
+        if (cached != UNKNOWN_PIXEL_CAMERA_VERSION && nowMs - cachedAtMs in 0..PIXEL_CAMERA_VERSION_CACHE_MS) {
+            return@runCatching cached.takeIf { it > 0L }
+        }
+        synchronized(pixelCameraVersionLock) {
+            val refreshedAtMs = pixelCameraVersionCheckedAtMs
+            val refreshed = cachedPixelCameraVersion
+            if (refreshed != UNKNOWN_PIXEL_CAMERA_VERSION &&
+                nowMs - refreshedAtMs in 0..PIXEL_CAMERA_VERSION_CACHE_MS
+            ) {
+                return@synchronized refreshed.takeIf { it > 0L }
+            }
+            val version = resolveContext(serviceInstance)?.packageManager
+                ?.getPackageInfo(HookConfigSnapshot.PIXEL_CAMERA_PACKAGE, 0)
+                ?.longVersionCode
+            cachedPixelCameraVersion = version ?: 0L
+            pixelCameraVersionCheckedAtMs = nowMs
+            version
+        }
+    }.getOrNull()
+
     private fun pixelCameraGpsArgs(
         chain: XposedInterface.Chain,
         config: HookConfigSnapshot,
@@ -1275,6 +1343,14 @@ object SystemServerHooks {
         val packageName = chain.args.getOrNull(packageIndex) as? String
         val provider = chain.args.firstOrNull() as? String
         if (!shouldRoutePixelCameraToGps(config, packageName, provider)) return null
+        if (shouldKeepPixelCameraAsSpoofTarget(config, packageName, pixelCameraVersionCode(chain.thisObject))) {
+            return null
+        }
+        if (shouldPrioritizePixelCameraWorkSource(config, packageName, pixelCameraVersionCode(chain.thisObject))) {
+            // Supported Camera requests keep their original provider so network/fused can
+            // supply a real indoor fix. Other callers continue through the normal spoof path.
+            return null
+        }
 
         // Route direct camera calls only. GMS may share its requests and results across clients.
         val callerPackages = getPackagesForUid(chain.thisObject, Binder.getCallingUid())
@@ -1320,7 +1396,7 @@ object SystemServerHooks {
                     if (!cfg.enabled || !cfg.blockNmea) return@Hooker chain.proceed()
 
                     val callerPkg = extractPackageNameFromArgs(chain.thisObject, chain.args, cfg, knownPkgIdx)
-                    if (cfg.isTarget(callerPkg)) {
+                    if (isTargetForSystemServer(cfg, callerPkg, chain.thisObject)) {
                         val retGuard = HookReturnGuards.resolveSuccessSuppressValue(method.returnType)
                         if (retGuard.handled) {
                             return@Hooker retGuard.value
@@ -1371,7 +1447,7 @@ object SystemServerHooks {
                                 val origFn = arg as Function<Any?, Any?>
                                 args[i] = Function<Any?, Any?> { reg ->
                                     val regPkg = extractPackageNameFromRegistration(reg, cfg)
-                                    if (cfg.isTarget(regPkg)) {
+                                    if (isTargetForSystemServer(cfg, regPkg, reg)) {
                                         null
                                     } else {
                                         origFn.apply(reg)
@@ -1415,7 +1491,7 @@ object SystemServerHooks {
                     return@Hooker chain.proceed()
                 }
                 val callerPkg = extractPackageFromTelephonyArgs(chain.thisObject, chain.args, cfg, knownPkgIdx)
-                if (cfg.isTarget(callerPkg)) {
+                if (isTargetForSystemServer(cfg, callerPkg, chain.thisObject)) {
                     val retGuard = HookReturnGuards.resolveBooleanDenyValue(method.returnType)
                     if (retGuard.handled) {
                         return@Hooker retGuard.value
@@ -1571,7 +1647,7 @@ object SystemServerHooks {
                 if (!cfg.enabled || !cfg.blockWifiScan) return@Hooker chain.proceed()
 
                 val callerPkg = extractPackageNameFromArgs(chain.thisObject, chain.args, cfg, knownPkgIdx)
-                if (cfg.isTarget(callerPkg)) {
+                if (isTargetForSystemServer(cfg, callerPkg, chain.thisObject)) {
                     val original = chain.proceed()
                     val sanitized = sanitizeScanResults(original, method.returnType)
                     if (sanitized != null) {
@@ -1603,7 +1679,7 @@ object SystemServerHooks {
                 if (!cfg.enabled || !cfg.blockWifiScan) return@Hooker chain.proceed()
 
                 val callerPkg = extractPackageNameFromArgs(chain.thisObject, chain.args, cfg, knownPkgIdx)
-                if (cfg.isTarget(callerPkg) && HookReturnGuards.isWifiInfoReturnType(method.returnType)) {
+                if (isTargetForSystemServer(cfg, callerPkg, chain.thisObject) && HookReturnGuards.isWifiInfoReturnType(method.returnType)) {
                     val sanitized = createSanitizedWifiInfo(wifiClass.classLoader)
                     if (sanitized != null) {
                         val coord = cfg.resolveCoord(callerPkg)
@@ -1801,7 +1877,7 @@ object SystemServerHooks {
             if (pkg == GMS_PACKAGE) {
                 val getRequest = findMethodInHierarchy(registration.javaClass, "getRequest")
                 val req = getRequest?.invoke(registration)
-                extractTargetFromLocationRequestWorkSource(req, cfg)?.let { return@runCatching it }
+                extractTargetFromLocationRequestWorkSource(req, cfg, registration)?.let { return@runCatching it }
             }
             pkg
         }.getOrNull()
@@ -1857,14 +1933,18 @@ object SystemServerHooks {
         if (resolvedPkg == GMS_PACKAGE) {
             for (arg in args) {
                 if (arg != null && arg.javaClass.name.endsWith("LocationRequest")) {
-                    extractTargetFromLocationRequestWorkSource(arg, cfg)?.let { return it }
+                    extractTargetFromLocationRequestWorkSource(arg, cfg, serviceInstance)?.let { return it }
                 }
             }
         }
         return resolvedPkg
     }
 
-    private fun extractTargetFromLocationRequestWorkSource(locationRequest: Any?, cfg: HookConfigSnapshot): String? {
+    private fun extractTargetFromLocationRequestWorkSource(
+        locationRequest: Any?,
+        cfg: HookConfigSnapshot,
+        serviceInstance: Any? = null
+    ): String? {
         if (locationRequest == null) return null
         return runCatching {
             val getWs = findMethodInHierarchy(locationRequest.javaClass, "getWorkSource")
@@ -1876,7 +1956,9 @@ object SystemServerHooks {
             val count = (sizeMethod.invoke(ws) as? Int) ?: 0
             for (i in 0 until count) {
                 val wsPkg = getPkgMethod.invoke(ws, i) as? String
-                if (cfg.isTarget(wsPkg)) return@runCatching wsPkg
+                if (shouldPrioritizePixelCameraWorkSource(cfg, wsPkg, pixelCameraVersionCode(serviceInstance)) ||
+                    isTargetForSystemServer(cfg, wsPkg)
+                ) return@runCatching wsPkg
             }
             null
         }.getOrNull()
@@ -1909,7 +1991,7 @@ object SystemServerHooks {
                         if (recordPkg != null && recordPkg in uidPackages) {
                             return recordPkg
                         }
-                        return uidPackages.firstOrNull { cfg.isTarget(it) } ?: uidPackages.firstOrNull()
+                        return uidPackages.firstOrNull { isTargetForSystemServer(cfg, it) } ?: uidPackages.firstOrNull()
                     }
                 }
                 if (!recordPkg.isNullOrEmpty()) return recordPkg
@@ -1976,7 +2058,7 @@ object SystemServerHooks {
             }
         }
         // Only fall back to scanning uidPackages when no explicit verified callingPackage exists
-        return uidPackages.firstOrNull { cfg.isTarget(it) } ?: uidPackages.firstOrNull()
+        return uidPackages.firstOrNull { isTargetForSystemServer(cfg, it) } ?: uidPackages.firstOrNull()
     }
 
     /**

@@ -155,6 +155,19 @@ class SystemServerSafetyTest {
         assertFalse(SystemServerHooks.shouldRoutePixelCameraToGps(config, "com.example.maps", "network"))
         assertFalse(SystemServerHooks.shouldRoutePixelCameraToGps(config.copy(enabled = false), camera, "network"))
         assertFalse(SystemServerHooks.shouldRoutePixelCameraToGps(config.copy(pixelCameraRealGps = false), camera, "network"))
+        assertTrue(SystemServerHooks.shouldPrioritizePixelCameraWorkSource(config, camera, 69858666L))
+        assertFalse(SystemServerHooks.shouldPrioritizePixelCameraWorkSource(config, camera, 69858667L))
+        assertFalse(SystemServerHooks.shouldPrioritizePixelCameraWorkSource(config, camera, null))
+        assertFalse(SystemServerHooks.shouldPrioritizePixelCameraWorkSource(config, gms, 69858666L))
+        assertFalse(SystemServerHooks.shouldKeepPixelCameraAsSpoofTarget(config, camera, 69858666L))
+        assertTrue(SystemServerHooks.shouldKeepPixelCameraAsSpoofTarget(config, camera, 69858667L))
+        assertTrue(SystemServerHooks.shouldKeepPixelCameraAsSpoofTarget(config, camera, null))
+        assertFalse(SystemServerHooks.shouldKeepPixelCameraAsSpoofTarget(config, gms, 69858667L))
+        assertFalse(
+            SystemServerHooks.shouldKeepPixelCameraAsSpoofTarget(
+                config.copy(targetPackages = setOf("com.example.maps")), camera, 69858667L
+            )
+        )
     }
 
     @Test

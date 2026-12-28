@@ -1,6 +1,7 @@
 package io.github.aeroloc.xposed.data
 
 object ConfigKeys {
+    const val GMS_PACKAGE = "com.google.android.gms"
     const val PREFS_GROUP = "aeroloc_config"
     const val LOCAL_UI_PREFS = "aeroloc_local_ui"
 

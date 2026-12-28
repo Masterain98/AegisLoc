@@ -60,8 +60,14 @@ data class HookConfigSnapshot(
 
     fun isTarget(packageName: String?): Boolean = isTargetAt(packageName, System.currentTimeMillis())
 
+    fun isGmsVirtualTargetEnabled(): Boolean =
+        enabled && targetPackages.contains(ConfigKeys.GMS_PACKAGE)
+
     fun isGmsPassthrough(packageName: String?): Boolean =
-        enabled && !packageName.isNullOrEmpty() && gmsPassthroughPackages.contains(packageName)
+        isGmsVirtualTargetEnabled() &&
+            !packageName.isNullOrEmpty() &&
+            packageName != ConfigKeys.GMS_PACKAGE &&
+            gmsPassthroughPackages.contains(packageName)
 
     internal fun usesPixelCameraGps(packageName: String?): Boolean =
         enabled && pixelCameraRealGps && packageName == PIXEL_CAMERA_PACKAGE

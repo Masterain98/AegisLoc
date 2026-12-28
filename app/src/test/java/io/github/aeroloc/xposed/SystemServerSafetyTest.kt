@@ -171,11 +171,11 @@ class SystemServerSafetyTest {
     }
 
     @Test
-    fun gmsPassthroughPolicy_isIndependentAndRequiresEnabledConfig() {
+    fun gmsPassthroughPolicy_requiresGmsVirtualTargetAndEnabledConfig() {
         val packageName = "com.example.gmsclient"
         val config = HookConfigSnapshot(
             enabled = true,
-            targetPackages = setOf("com.example.virtual"),
+            targetPackages = setOf("com.google.android.gms"),
             gmsPassthroughPackages = setOf(packageName)
         )
 
@@ -189,6 +189,7 @@ class SystemServerSafetyTest {
     fun gmsAuxiliaryInputs_areRealOnlyForSharedGmsEngineWithPassthroughApps() {
         val enabled = HookConfigSnapshot(
             enabled = true,
+            targetPackages = setOf("com.google.android.gms"),
             gmsPassthroughPackages = setOf("com.example.fused")
         )
         assertTrue(SystemServerHooks.shouldPassThroughGmsAuxiliaryInput(enabled, "com.google.android.gms"))
@@ -197,6 +198,33 @@ class SystemServerSafetyTest {
         assertFalse(
             SystemServerHooks.shouldPassThroughGmsAuxiliaryInput(
                 enabled.copy(gmsPassthroughPackages = emptySet()),
+                "com.google.android.gms"
+            )
+        )
+    }
+
+    @Test
+    fun gmsPassthrough_requiresGmsToBeAnEnabledVirtualTarget() {
+        val passthroughPackage = "com.example.fused"
+        val withGmsVirtualTarget = HookConfigSnapshot(
+            enabled = true,
+            targetPackages = setOf("com.google.android.gms"),
+            gmsPassthroughPackages = setOf(passthroughPackage)
+        )
+        val withoutGmsVirtualTarget = withGmsVirtualTarget.copy(targetPackages = emptySet())
+
+        assertTrue(withGmsVirtualTarget.isGmsPassthrough(passthroughPackage))
+        assertFalse(withGmsVirtualTarget.isGmsPassthrough("com.google.android.gms"))
+        assertTrue(
+            SystemServerHooks.shouldPassThroughGmsAuxiliaryInput(
+                withGmsVirtualTarget,
+                "com.google.android.gms"
+            )
+        )
+        assertFalse(withoutGmsVirtualTarget.isGmsPassthrough(passthroughPackage))
+        assertFalse(
+            SystemServerHooks.shouldPassThroughGmsAuxiliaryInput(
+                withoutGmsVirtualTarget,
                 "com.google.android.gms"
             )
         )

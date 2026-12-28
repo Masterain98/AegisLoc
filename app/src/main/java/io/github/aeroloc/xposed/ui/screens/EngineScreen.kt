@@ -17,6 +17,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.CellTower
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.GpsFixed
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.PhotoCamera
@@ -73,6 +75,10 @@ fun EngineScreen(
     var googleMapsKeyDraft by remember { mutableStateOf(googleMapsApiKey) }
     var googlePlacesKeyDraft by remember { mutableStateOf(googlePlacesApiKey) }
     var showWifiConsent by rememberSaveable { mutableStateOf(false) }
+    var mapTab by rememberSaveable { mutableStateOf(0) }
+    var expandedDomesticProvider by rememberSaveable {
+        mutableStateOf<String?>(defaultSearchProvider.takeUnless { it == SearchProvider.GOOGLE }?.id ?: "amap")
+    }
 
     Column(
         modifier = Modifier
@@ -422,208 +428,230 @@ fun EngineScreen(
             }
         }
 
-        // 4. Search Provider & Custom API Keys
+        // 4. Map and search providers. The tabs and expandable rows keep the
+        // common setup visible while moving credentials out of the main flow.
+        val googleConfigured = googleMapsApiKey.isNotBlank() || googlePlacesApiKey.isNotBlank()
+        val configuredMapProviderCount = listOf(
+            amapApiKey,
+            tencentApiKey,
+            baiduApiKey,
+            if (googleConfigured) "configured" else ""
+        ).count { it.isNotBlank() }
+        val mapsReady = if (googleSharedKeyMode) {
+            googleMapsApiKey.isNotBlank() || googlePlacesApiKey.isNotBlank()
+        } else {
+            googleMapsApiKey.isNotBlank()
+        }
+        val placesReady = if (googleSharedKeyMode) mapsReady else googlePlacesApiKey.isNotBlank()
+
+        M3SectionHeading(
+            title = "地图与搜索",
+            supportingText = "选择默认搜索源，按需展开对应服务的 Key 配置"
+        )
         M3Group(
-            title = "搜索与自定义 Key",
-            footer = "Key 仅保存在本机，用于高德 / 腾讯 / 百度地点搜索；三个 Key 均未填写时自动使用免费的 OpenStreetMap 搜索。",
+            title = "服务配置",
+            footer = "Key 仅保存在本机。未配置的服务会自动回退到其他可用搜索源。",
             colors = pageColors
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp)
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 SelectionDropdown(
                     modifier = Modifier.fillMaxWidth(),
-                    title = "默认搜索源",
+                    title = "默认地点搜索",
                     options = SearchProvider.entries.toList(),
                     selected = defaultSearchProvider,
                     optionLabel = { it.label },
                     onSelect = { AeroLocRepository.setDefaultSearchProvider(it) }
                 )
-            }
-            M3Divider()
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp)
-            ) {
-                M3TextField(
-                    modifier = Modifier.fillMaxWidth(),
-                    value = amapKeyDraft,
-                    onValueChange = { value ->
-                        amapKeyDraft = value
-                        AeroLocRepository.setAmapApiKey(value)
-                    },
-                    title = "高德地图 Key",
-                    placeholder = "高德 WebService Key",
-                    minLines = 1,
-                    maxLines = 1,
-                    contentPadding = PaddingValues(top = 10.dp, bottom = 11.dp)
+                Text(
+                    text = "已配置 $configuredMapProviderCount / 4 个地点服务",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = pageColors.summary
                 )
             }
             M3Divider()
-            Column(
+            M3SegmentedControl(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp)
-            ) {
-                M3TextField(
-                    modifier = Modifier.fillMaxWidth(),
-                    value = tencentKeyDraft,
-                    onValueChange = { value ->
-                        tencentKeyDraft = value
-                        AeroLocRepository.setTencentApiKey(value)
-                    },
-                    title = "腾讯地图 Key",
-                    placeholder = "腾讯位置服务 WebService Key",
-                    minLines = 1,
-                    maxLines = 1,
-                    contentPadding = PaddingValues(top = 10.dp, bottom = 11.dp)
-                )
-            }
-            M3Divider()
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp)
-            ) {
-                M3TextField(
-                    modifier = Modifier.fillMaxWidth(),
-                    value = baiduKeyDraft,
-                    onValueChange = { value ->
-                        baiduKeyDraft = value
-                        AeroLocRepository.setBaiduApiKey(value)
-                    },
-                    title = "百度地图 Key",
-                    placeholder = "百度地图服务端 WebService AK",
-                    minLines = 1,
-                    maxLines = 1,
-                    contentPadding = PaddingValues(top = 10.dp, bottom = 11.dp)
-                )
-            }
-        }
-
-        // 5. Google Maps / Places runtime keys
-        M3Group(
-            title = "Google Maps / Places",
-            footer = "在 Google Cloud 启用 Map Tiles API 与 Places API (New)，并按应用限制配置 Key。Key 只保存在本机，未配置时不影响其他地图和搜索源。",
-            colors = pageColors
-        ) {
-            M3Item(
-                title = { Text("共用同一个 Google Key", color = pageColors.title) },
-                summary = {
-                    Text(
-                        "开启后 Google Places 使用 Google Maps Key，Places Key 输入框会被锁定",
-                        color = pageColors.summary
-                    )
-                },
-                trailing = {
-                    M3Switch(
-                        checked = googleSharedKeyMode,
-                        onCheckedChange = { enabled ->
-                            AeroLocRepository.setGoogleSharedKeyMode(enabled)
-                        }
-                    )
-                }
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                labels = listOf("国内服务", "Google 服务"),
+                selectedIndex = mapTab,
+                onSelected = { mapTab = it }
             )
             M3Divider()
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                M3TextField(
-                    modifier = Modifier.fillMaxWidth(),
-                    value = googleMapsKeyDraft,
-                    onValueChange = { value -> googleMapsKeyDraft = value },
-                    title = "Google Maps Key",
-                    placeholder = "用于 Google Map Tiles",
-                    minLines = 1,
-                    maxLines = 1,
-                    contentPadding = PaddingValues(top = 10.dp, bottom = 11.dp)
-                )
-                M3TextField(
-                    modifier = Modifier.fillMaxWidth(),
-                    value = if (googleSharedKeyMode) {
-                        googleMapsKeyDraft.ifBlank { googlePlacesKeyDraft }
-                    } else {
-                        googlePlacesKeyDraft
+
+            if (mapTab == 0) {
+                MapProviderRow(
+                    title = "高德地图",
+                    summary = if (amapApiKey.isBlank()) "未配置" else "已配置",
+                    expanded = expandedDomesticProvider == "amap",
+                    onClick = {
+                        expandedDomesticProvider = if (expandedDomesticProvider == "amap") null else "amap"
+                    }
+                ) {
+                    M3TextField(
+                        modifier = Modifier.fillMaxWidth(),
+                        value = amapKeyDraft,
+                        onValueChange = { value ->
+                            amapKeyDraft = value
+                            AeroLocRepository.setAmapApiKey(value)
+                        },
+                        title = "高德地图 Key",
+                        placeholder = "高德 WebService Key",
+                        maxLines = 1
+                    )
+                }
+                M3Divider()
+                MapProviderRow(
+                    title = "腾讯地图",
+                    summary = if (tencentApiKey.isBlank()) "未配置" else "已配置",
+                    expanded = expandedDomesticProvider == "tencent",
+                    onClick = {
+                        expandedDomesticProvider = if (expandedDomesticProvider == "tencent") null else "tencent"
+                    }
+                ) {
+                    M3TextField(
+                        modifier = Modifier.fillMaxWidth(),
+                        value = tencentKeyDraft,
+                        onValueChange = { value ->
+                            tencentKeyDraft = value
+                            AeroLocRepository.setTencentApiKey(value)
+                        },
+                        title = "腾讯地图 Key",
+                        placeholder = "腾讯位置服务 WebService Key",
+                        maxLines = 1
+                    )
+                }
+                M3Divider()
+                MapProviderRow(
+                    title = "百度地图",
+                    summary = if (baiduApiKey.isBlank()) "未配置" else "已配置",
+                    expanded = expandedDomesticProvider == "baidu",
+                    onClick = {
+                        expandedDomesticProvider = if (expandedDomesticProvider == "baidu") null else "baidu"
+                    }
+                ) {
+                    M3TextField(
+                        modifier = Modifier.fillMaxWidth(),
+                        value = baiduKeyDraft,
+                        onValueChange = { value ->
+                            baiduKeyDraft = value
+                            AeroLocRepository.setBaiduApiKey(value)
+                        },
+                        title = "百度地图 Key",
+                        placeholder = "百度地图服务端 WebService AK",
+                        maxLines = 1
+                    )
+                }
+            } else {
+                MapProviderRow(
+                    title = "Google Maps / Places",
+                    summary = when {
+                        mapsReady && placesReady -> "Maps 与 Places 均已配置"
+                        googleConfigured -> "部分配置 · 点击展开"
+                        else -> "未配置 · 点击展开"
                     },
-                    onValueChange = { value ->
-                        if (googleSharedKeyMode) {
-                            googleMapsKeyDraft = value
-                        } else {
-                            googlePlacesKeyDraft = value
+                    expanded = expandedDomesticProvider == "google",
+                    onClick = {
+                        expandedDomesticProvider = if (expandedDomesticProvider == "google") null else "google"
+                    }
+                ) {
+                    M3Item(
+                        title = { Text("共用同一个 Google Key", color = pageColors.title) },
+                        summary = {
+                            Text(
+                                "开启后 Google Places 使用 Google Maps Key",
+                                color = pageColors.summary
+                            )
+                        },
+                        trailing = {
+                            M3Switch(
+                                checked = googleSharedKeyMode,
+                                onCheckedChange = { enabled ->
+                                    AeroLocRepository.setGoogleSharedKeyMode(enabled)
+                                }
+                            )
                         }
-                    },
-                    title = "Google Places Key",
-                    placeholder = "用于 Places Text Search",
-                    minLines = 1,
-                    maxLines = 1,
-                    enabled = !googleSharedKeyMode,
-                    contentPadding = PaddingValues(top = 10.dp, bottom = 11.dp)
-                )
-                if (googleSharedKeyMode) {
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    M3TextField(
+                        modifier = Modifier.fillMaxWidth(),
+                        value = googleMapsKeyDraft,
+                        onValueChange = { value -> googleMapsKeyDraft = value },
+                        title = "Google Maps Key",
+                        placeholder = "用于 Google Map Tiles",
+                        maxLines = 1
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    M3TextField(
+                        modifier = Modifier.fillMaxWidth(),
+                        value = if (googleSharedKeyMode) {
+                            googleMapsKeyDraft.ifBlank { googlePlacesKeyDraft }
+                        } else {
+                            googlePlacesKeyDraft
+                        },
+                        onValueChange = { value ->
+                            if (googleSharedKeyMode) {
+                                googleMapsKeyDraft = value
+                            } else {
+                                googlePlacesKeyDraft = value
+                            }
+                        },
+                        title = "Google Places Key",
+                        placeholder = "用于 Places Text Search",
+                        maxLines = 1,
+                        enabled = !googleSharedKeyMode
+                    )
+                    if (googleSharedKeyMode) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = "共用模式下两个服务都使用上面的 Google Maps Key",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = pageColors.summary
+                        )
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        M3Button(
+                            modifier = Modifier.weight(1f),
+                            style = M3ButtonStyle.Primary,
+                            onClick = {
+                                AeroLocRepository.setGoogleMapsApiKey(googleMapsKeyDraft)
+                                AeroLocRepository.setGooglePlacesApiKey(googlePlacesKeyDraft)
+                                onShowMessage("Google Maps / Places Key 已保存")
+                            }
+                        ) {
+                            Text("保存")
+                        }
+                        M3Button(
+                            modifier = Modifier.weight(1f),
+                            style = M3ButtonStyle.Secondary,
+                            onClick = {
+                                googleMapsKeyDraft = ""
+                                googlePlacesKeyDraft = ""
+                                AeroLocRepository.setGoogleMapsApiKey("")
+                                AeroLocRepository.setGooglePlacesApiKey("")
+                                onShowMessage("Google Maps / Places Key 已清除")
+                            }
+                        ) {
+                            Text("清除")
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
                     Text(
-                        text = "共用模式下两个服务都使用上面的 Google Maps Key",
+                        text = "Google Maps: ${if (mapsReady) "已配置" else "未配置"} · Google Places: ${if (placesReady) "已配置" else "未配置"}",
                         style = MaterialTheme.typography.bodySmall,
                         color = pageColors.summary
                     )
                 }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    M3Button(
-                        modifier = Modifier.weight(1f),
-                        style = M3ButtonStyle.Primary,
-                        onClick = {
-                            AeroLocRepository.setGoogleMapsApiKey(googleMapsKeyDraft)
-                            AeroLocRepository.setGooglePlacesApiKey(googlePlacesKeyDraft)
-                            onShowMessage("Google Maps / Places Key 已保存")
-                        }
-                    ) {
-                        Text("保存")
-                    }
-                    M3Button(
-                        modifier = Modifier.weight(1f),
-                        style = M3ButtonStyle.Secondary,
-                        onClick = {
-                            googleMapsKeyDraft = ""
-                            googlePlacesKeyDraft = ""
-                            AeroLocRepository.setGoogleMapsApiKey("")
-                            AeroLocRepository.setGooglePlacesApiKey("")
-                            onShowMessage("Google Maps / Places Key 已清除")
-                        }
-                    ) {
-                        Text("清除")
-                    }
-                }
             }
-            M3Divider()
-            val mapsReady = if (googleSharedKeyMode) {
-                googleMapsApiKey.isNotBlank() || googlePlacesApiKey.isNotBlank()
-            } else {
-                googleMapsApiKey.isNotBlank()
-            }
-            val placesReady = if (googleSharedKeyMode) mapsReady else googlePlacesApiKey.isNotBlank()
-            M3Item(
-                title = { Text("状态与帮助", color = pageColors.title) },
-                summary = {
-                    Text(
-                        text = buildString {
-                            append("Google Maps: ")
-                            append(if (mapsReady) "已配置" else "未配置")
-                            append(" · Google Places: ")
-                            append(if (placesReady) "已配置" else "未配置")
-                            append("。需要使用 Google 服务时，请确认对应 API 已启用并检查 Key 限制与配额。")
-                        },
-                        color = pageColors.summary
-                    )
-                }
-            )
         }
 
         // 6. Appearance Theme Override
@@ -687,4 +715,46 @@ fun EngineScreen(
         ),
         dismissAction = M3DialogAction(text = "取消", onClick = { showWifiConsent = false })
     )
+}
+
+@Composable
+private fun MapProviderRow(
+    title: String,
+    summary: String,
+    expanded: Boolean,
+    onClick: () -> Unit,
+    content: @Composable () -> Unit
+) {
+    M3Item(
+        title = {
+            Text(
+                text = title,
+                color = MaterialTheme.colorScheme.onSurface,
+                fontWeight = FontWeight.SemiBold
+            )
+        },
+        summary = {
+            Text(
+                text = summary,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        },
+        trailing = {
+            Icon(
+                imageVector = if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                contentDescription = if (expanded) "收起" else "展开",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        },
+        onClick = onClick
+    )
+    if (expanded) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp)
+        ) {
+            content()
+        }
+    }
 }

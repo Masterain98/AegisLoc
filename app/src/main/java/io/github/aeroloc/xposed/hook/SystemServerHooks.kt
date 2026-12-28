@@ -1292,9 +1292,9 @@ object SystemServerHooks {
     internal fun shouldPassThroughGmsAuxiliaryInput(
         config: HookConfigSnapshot,
         packageName: String?
-    ): Boolean = config.enabled &&
+    ): Boolean = config.isGmsVirtualTargetEnabled() &&
         packageName == GMS_PACKAGE &&
-        config.gmsPassthroughPackages.isNotEmpty()
+        config.gmsPassthroughPackages.any { it != GMS_PACKAGE }
 
     /**
      * Keep the normal spoofing path for camera builds whose obfuscated hooks are not supported.
@@ -1315,9 +1315,9 @@ object SystemServerHooks {
         packageName: String?,
         serviceInstance: Any? = null
     ): Boolean {
-        // GMS result passthrough is an independent policy. A selected package must
-        // never be fed into the virtual-location synthesizer, even if stale config
-        // still contains it in the legacy targetPackages set.
+        // GMS result passthrough depends on an explicit GMS virtual target. A selected
+        // package must never be fed into the virtual-location synthesizer, even if
+        // stale config still contains it in the legacy targetPackages set.
         if (config.isGmsPassthrough(packageName)) return false
         if (config.usesPixelCameraGps(packageName)) {
             if (shouldKeepPixelCameraAsSpoofTarget(config, packageName, pixelCameraVersionCode(serviceInstance))) {

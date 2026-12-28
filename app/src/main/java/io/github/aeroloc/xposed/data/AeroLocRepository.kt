@@ -376,7 +376,11 @@ object AeroLocRepository {
     }
 
     private fun effectivePackages(config: MockConfig): Set<String> =
-        config.targetPackages + config.gmsPassthroughPackages
+        config.targetPackages + if (config.targetPackages.contains(ConfigKeys.GMS_PACKAGE)) {
+            config.gmsPassthroughPackages
+        } else {
+            emptySet()
+        }
 
     private fun recordMockCoordIfActive(cfg: MockConfig) {
         if (cfg.enabled && cfg.targetPackages.isNotEmpty()) {
@@ -966,6 +970,14 @@ object AeroLocRepository {
 
     fun toggleGmsPassthroughPackage(packageName: String, enabled: Boolean) {
         updateConfig { current ->
+            if (packageName == ConfigKeys.GMS_PACKAGE) {
+                return@updateConfig current.copy(
+                    gmsPassthroughPackages = current.gmsPassthroughPackages - packageName
+                )
+            }
+            if (enabled && !current.targetPackages.contains(ConfigKeys.GMS_PACKAGE)) {
+                return@updateConfig current
+            }
             val targets = current.targetPackages.toMutableSet()
             val passthrough = current.gmsPassthroughPackages.toMutableSet()
             if (enabled) {

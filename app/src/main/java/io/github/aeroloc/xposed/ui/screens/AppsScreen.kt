@@ -77,6 +77,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.aeroloc.xposed.data.AeroLocRepository
 import io.github.aeroloc.xposed.data.AppRoutingState
+import io.github.aeroloc.xposed.data.ConfigKeys
 import io.github.aeroloc.xposed.data.filterAndSortInstalledApps
 import io.github.aeroloc.xposed.model.AppOverride
 import io.github.aeroloc.xposed.model.CoordValidator
@@ -224,6 +225,7 @@ private fun AppPolicyRow(
     isLast: Boolean,
     isVirtualTarget: Boolean,
     isGmsPassthrough: Boolean,
+    gmsVirtualTargetEnabled: Boolean,
     override: AppOverride?,
     cardColor: Color,
     titleColor: Color,
@@ -239,15 +241,17 @@ private fun AppPolicyRow(
         else -> RoundedCornerShape(0.dp)
     }
     val policyLabel = when {
-        isGmsPassthrough -> "GMS 透传"
+        isGmsPassthrough -> if (gmsVirtualTargetEnabled) "GMS 透传" else "GMS 透传（暂停）"
         isVirtualTarget -> "虚拟定位"
         else -> "未选择"
     }
     val policyColor = when {
-        isGmsPassthrough -> MaterialTheme.colorScheme.primary
+        isGmsPassthrough && gmsVirtualTargetEnabled -> MaterialTheme.colorScheme.primary
+        isGmsPassthrough -> summaryColor
         isVirtualTarget -> MaterialTheme.colorScheme.tertiary
         else -> summaryColor
     }
+    val canSelectGmsPassthrough = gmsVirtualTargetEnabled && app.packageName != ConfigKeys.GMS_PACKAGE
 
     Column(
         modifier = Modifier
@@ -324,11 +328,20 @@ private fun AppPolicyRow(
                                     AppPolicy.VIRTUAL -> ({ Icon(Icons.Filled.LocationOn, contentDescription = null) })
                                     AppPolicy.GMS -> ({ Icon(Icons.Filled.CloudSync, contentDescription = null) })
                                 },
-                                text = { Text(label) },
+                                text = {
+                                    Text(
+                                        if (policy == AppPolicy.GMS && !canSelectGmsPassthrough) {
+                                            "GMS 透传（先启用 GMS 虚拟定位）"
+                                        } else {
+                                            label
+                                        }
+                                    )
+                                },
                                 onClick = {
                                     policyMenuExpanded = false
                                     onSelectPolicy(policy)
-                                }
+                                },
+                                enabled = policy != AppPolicy.GMS || canSelectGmsPassthrough
                             )
                         }
                         androidx.compose.material3.HorizontalDivider()
@@ -400,9 +413,10 @@ fun AppsScreen(
     val installedApps = appCatalog.apps
     val targetPackages = appRouting.targetPackages
     val gmsPassthroughPackages = appRouting.gmsPassthroughPackages
+    val gmsVirtualTargetEnabled = targetPackages.contains(ConfigKeys.GMS_PACKAGE)
     val appOverrides = appRouting.appOverrides
     val effectivePackages = remember(targetPackages, gmsPassthroughPackages) {
-        targetPackages + gmsPassthroughPackages
+        targetPackages + if (gmsVirtualTargetEnabled) gmsPassthroughPackages else emptySet()
     }
     val latestEffectivePackages by rememberUpdatedState(effectivePackages)
     val latestInstalledApps by rememberUpdatedState(installedApps)
@@ -494,7 +508,13 @@ fun AppsScreen(
     LaunchedEffect(Unit) {
         var lastStableEffectivePackages: Set<String>? = null
         AeroLocRepository.appRouting
-            .map { routing -> routing.targetPackages + routing.gmsPassthroughPackages }
+            .map { routing ->
+                routing.targetPackages + if (routing.targetPackages.contains(ConfigKeys.GMS_PACKAGE)) {
+                    routing.gmsPassthroughPackages
+                } else {
+                    emptySet()
+                }
+            }
             .distinctUntilChanged()
             .debounce(APP_SCOPE_CHANGE_DEBOUNCE_MS)
             .collect { activePackages ->
@@ -569,7 +589,8 @@ fun AppsScreen(
             contentType = { _, _ -> "installed_app" }
         ) { idx, app ->
             val isVirtualTarget = targetPackages.contains(app.packageName)
-            val isGmsPassthrough = gmsPassthroughPackages.contains(app.packageName)
+            val isGmsPassthrough = app.packageName != ConfigKeys.GMS_PACKAGE &&
+                gmsPassthroughPackages.contains(app.packageName)
             val override = appOverrides[app.packageName]
             AppPolicyRow(
                 app = app,
@@ -577,6 +598,7 @@ fun AppsScreen(
                 isLast = idx == apps.lastIndex,
                 isVirtualTarget = isVirtualTarget,
                 isGmsPassthrough = isGmsPassthrough,
+                gmsVirtualTargetEnabled = gmsVirtualTargetEnabled,
                 override = override,
                 cardColor = pageColors.card,
                 titleColor = pageColors.title,
@@ -676,15 +698,22 @@ fun AppsScreen(
                         )
                     )
                 }
-                M3Item(
-                    title = { Text("显示系统应用", color = pageColors.title) },
-                    trailing = {
-                        M3Switch(
-                            checked = showSystemApps,
-                            onCheckedChange = { showSystemApps = it }
-                        )
-                    }
-                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "显示系统应用",
+                        color = pageColors.title,
+                        modifier = Modifier.weight(1f)
+                    )
+                    M3Switch(
+                        checked = showSystemApps,
+                        onCheckedChange = { showSystemApps = it }
+                    )
+                }
             }
             Spacer(Modifier.height(14.dp))
         }

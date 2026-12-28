@@ -45,10 +45,10 @@ sealed interface PlaceSearchResult {
 
 /**
  * Unified place search backed by Google Places (New), Tencent / AMap / Baidu WebService APIs or OSM Nominatim.
- * Tencent and AMap return GCJ-02 coordinates; Baidu returns BD-09 coordinates — all converted to WGS-84 for AeroLoc injection.
+ * Tencent and AMap return GCJ-02 coordinates; Baidu returns BD-09 coordinates — all converted to WGS-84 for AegisLoc injection.
  */
 object PlaceSearcher {
-    private const val USER_AGENT = "AeroLoc/1.0 (Android Location Tool)"
+    private const val USER_AGENT = "AegisLoc/1.0 (Android Location Tool)"
     private const val MIN_REQUEST_INTERVAL_MS = 1100L
     private const val GOOGLE_MAX_RESULT_COUNT = 6
     private const val GOOGLE_LOCATION_BIAS_RADIUS_METERS = 5000.0

@@ -837,7 +837,7 @@ object AeroLocRepository {
     }
 
     /**
-     * Temporarily bypasses system NLP / GMS spoofing in RemotePreferences while AeroLoc fetches the
+     * Temporarily bypasses system NLP / GMS spoofing in RemotePreferences while AegisLoc fetches the
      * device's genuine real location, without toggling the user's persisted UI switch or unspoofing
      * explicit target apps. Carries an auto-expiring [MockConfig.nlpBypassUntilMs] TTL for crash safety
      * and always restores in a NonCancellable finally block.

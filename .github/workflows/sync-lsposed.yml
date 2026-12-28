@@ -2,7 +2,7 @@
 # 目标标签为 <versionCode>-<versionName>（例如 10300-1.0.3），标题为 <versionName>（例如 1.0.3）。
 #
 # 必需的仓库 Secret：LSPOSED_SYNC_TOKEN
-# - fine-grained PAT：仅授权 Xposed-Modules-Repo/io.github.tomorisuki2333.fakelocation，Contents 为 Read and write
+# - fine-grained PAT：仅授权 Xposed-Modules-Repo/dev.masterain.aegisloc，Contents 为 Read and write
 # - 或 classic PAT：public_repo（私有模块仓库则使用 repo）
 name: 同步 Release 到 LSPosed
 
@@ -26,7 +26,7 @@ concurrency:
 
 env:
   SOURCE_REPO: ${{ github.repository }}
-  TARGET_REPO: Xposed-Modules-Repo/io.github.tomorisuki2333.fakelocation
+  TARGET_REPO: Xposed-Modules-Repo/dev.masterain.aegisloc
   GH_PROMPT_DISABLED: "1"
   GH_NO_UPDATE_NOTIFIER: "1"
   GH_PAGER: cat

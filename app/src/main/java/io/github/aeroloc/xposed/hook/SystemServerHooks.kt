@@ -842,7 +842,7 @@ object SystemServerHooks {
         // Only record live LPM instances for hot-reload tracking; do NOT mutate LocationResult here,
         // because onReportLocation writes into LocationProviderManager.mLastLocations and
         // PassiveLocationProviderManager globally, which poisons non-target callers (including
-        // AeroLoc's own "real location" lookup) with stale mock coordinates. Per-caller / per-registration
+        // AegisLoc's own "real location" lookup) with stale mock coordinates. Per-caller / per-registration
         // spoofing is already enforced in getLastLocation, getCurrentLocation, Registration delivery,
         // Transport.deliverOnLocationChanged, and FixPusher.
         val onReportMethods = safeDeclaredMethods(lpmClass)

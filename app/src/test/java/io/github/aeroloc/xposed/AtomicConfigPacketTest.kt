@@ -259,7 +259,7 @@ class AtomicConfigPacketTest {
         assertTrue(state.applyConfigSnapshotJson(encoded))
         val snap = state.snapshot
 
-        // AeroLoc itself must NEVER be targeted even if present in targetPackages
+        // AegisLoc itself must NEVER be targeted even if present in targetPackages
         assertFalse(snap.isTargetAt(HookConfigSnapshot.SELF_PACKAGE, nowMs = 190_000L))
         assertFalse(snap.isTargetAt(HookConfigSnapshot.SELF_PACKAGE, nowMs = 250_000L))
 

@@ -3,7 +3,7 @@ package io.github.aeroloc.xposed.model
 import io.github.aeroloc.xposed.data.ConfigKeys
 
 /**
- * Unified numeric finiteness and range validation for all AeroLoc coordinate and config inputs.
+ * Unified numeric finiteness and range validation for all AegisLoc coordinate and config inputs.
  * Explicitly rejects NaN and +/-Infinity.
  */
 object CoordValidator {

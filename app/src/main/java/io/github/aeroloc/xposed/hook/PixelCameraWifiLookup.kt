@@ -200,7 +200,7 @@ internal class PixelCameraWifiLookup(
             http.useCaches = false
             http.doOutput = true
             http.setRequestProperty("Content-Type", "application/json")
-            http.setRequestProperty("User-Agent", "AeroLoc/${BuildConfig.VERSION_NAME} (+https://github.com/Tomorisuki2333/AeroLoc)")
+            http.setRequestProperty("User-Agent", "AegisLoc/${BuildConfig.VERSION_NAME} (+https://github.com/Masterain98/AegisLoc)")
             val bytes = request.body.toByteArray(Charsets.UTF_8)
             http.setFixedLengthStreamingMode(bytes.size)
             if (!canQuery()) return null

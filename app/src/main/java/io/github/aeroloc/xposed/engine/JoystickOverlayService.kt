@@ -250,7 +250,7 @@ class JoystickOverlayService : Service() {
         )
         val notification: Notification = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_launcher_foreground)
-            .setContentTitle("AeroLoc 虚拟摇杆运行中")
+            .setContentTitle("AegisLoc 虚拟摇杆运行中")
             .setContentText("拖动悬浮摇杆实时移动坐标，点此返回控制台")
             .setOngoing(true)
             .setContentIntent(openIntent)
@@ -268,7 +268,7 @@ class JoystickOverlayService : Service() {
         val nm = getSystemService(NotificationManager::class.java)
         val channel = NotificationChannel(
             CHANNEL_ID,
-            "AeroLoc 悬浮摇杆服务",
+            "AegisLoc 悬浮摇杆服务",
             NotificationManager.IMPORTANCE_LOW
         ).apply {
             description = "保持虚拟定位悬浮摇杆与轨迹模拟稳定运行"
@@ -310,7 +310,7 @@ class JoystickOverlayService : Service() {
         }
 
         val titleView = TextView(this).apply {
-            text = "AeroLoc"
+            text = "AegisLoc"
             setTextColor(Color.parseColor("#F1F3F2"))
             textSize = 12f
             setPadding(dp(4f), 0, dp(10f), 0)

@@ -96,7 +96,7 @@ import kotlin.math.pow
  * Eliminates WebView startup delay and Android 17 / native Material 3 offscreen GraphicsLayer clipping bugs.
  */
 private object MapTileStore {
-    private const val USER_AGENT = "AeroLoc/1.0 (Android Location Tool)"
+    private const val USER_AGENT = "AegisLoc/1.0 (Android Location Tool)"
     private const val MAX_CACHED_TILES = 128
     private const val RETRY_COOLDOWN_MS = 8_000L
 

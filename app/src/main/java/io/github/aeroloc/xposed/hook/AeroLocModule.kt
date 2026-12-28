@@ -14,7 +14,7 @@ import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
 
 /**
- * Single libxposed API 102 entry class for AeroLoc.
+ * Single libxposed API 102 entry class for AegisLoc.
  * Supports SELinux-enforcing atomic RemotePreferences sync, ART deoptimization, and full atomic Hot Reload.
  */
 class AeroLocModule : XposedModule() {
@@ -76,7 +76,7 @@ class AeroLocModule : XposedModule() {
         processName = param.processName
         isSystemServerProcess = param.isSystemServer
         moduleRetired = false
-        log(Log.INFO, TAG, "Loaded AeroLoc in process=$processName (systemServer=$isSystemServerProcess, api=$apiVersion)")
+        log(Log.INFO, TAG, "Loaded AegisLoc in process=$processName (systemServer=$isSystemServerProcess, api=$apiVersion)")
         if (param.isSystemServer) {
             val startElapsedMs = runCatching { Process.getStartElapsedRealtime() }.getOrDefault(0L)
             val startCount = readSystemServerStartCount()
@@ -460,7 +460,7 @@ class AeroLocModule : XposedModule() {
         runCatching {
             preferences.connect(lateStartAtMs) { getRemotePreferences(ConfigKeys.PREFS_GROUP) }
             if (configState.isSoftRebootFuseTripped) {
-                log(Log.WARN, TAG, "软重启保护已暂停定位，请在 AeroLoc 内切换开关或手动热重载系统框架。")
+                log(Log.WARN, TAG, "软重启保护已暂停定位，请在 AegisLoc 内切换开关或手动热重载系统框架。")
             }
             if (isPixelCameraProcess()) {
                 PixelCameraHooks.onConfigChanged(configState.snapshot)

@@ -150,7 +150,7 @@ fun EngineScreen(
                 text = if (status.connected) {
                     "${status.frameworkName} ${status.frameworkVersion} (${status.frameworkVersionCode})"
                 } else {
-                    "请在 LSPosed 管理器中启用 AeroLoc 并勾选系统框架 (system)"
+                    "请在 LSPosed 管理器中启用 AegisLoc 并勾选系统框架 (system)"
                 },
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurface
@@ -767,7 +767,7 @@ fun EngineScreen(
         visible = showWifiConsent,
         onDismissRequest = { showWifiConsent = false },
         title = "启用 Wi-Fi 辅助定位",
-        message = "相机在前台且开启保存位置信息时，AeroLoc 会将附近 Wi-Fi 接入点的标识和信号强度发送给 BeaconDB，以估算室内或室外的位置。",
+        message = "相机在前台且开启保存位置信息时，AegisLoc 会将附近 Wi-Fi 接入点的标识和信号强度发送给 BeaconDB，以估算室内或室外的位置。",
         confirmAction = M3DialogAction(
             text = "同意并启用",
             onClick = {

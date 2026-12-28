@@ -37,7 +37,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "io.github.tomorisuki2333.fakelocation"
+        applicationId = "dev.masterain.aegisloc"
         minSdk = 31
         targetSdk = 37
         versionCode = 10505

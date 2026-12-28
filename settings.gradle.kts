@@ -20,5 +20,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "AeroLoc"
+rootProject.name = "AegisLoc"
 include(":app")

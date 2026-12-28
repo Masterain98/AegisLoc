@@ -72,6 +72,7 @@ import io.github.aeroloc.xposed.engine.JoystickOverlayService
 import io.github.aeroloc.xposed.model.CoordSystem
 import io.github.aeroloc.xposed.model.CoordTransform
 import io.github.aeroloc.xposed.model.CoordValidator
+import io.github.aeroloc.xposed.model.FavoriteLocation
 import io.github.aeroloc.xposed.model.LatLng
 import io.github.aeroloc.xposed.model.RealLocationFetcher
 import io.github.aeroloc.xposed.model.PlaceSearchItem
@@ -315,6 +316,70 @@ fun LocationScreen(
     // Persistent Add Favorite Dialog state
     var showFavDialog by rememberSaveable { mutableStateOf(false) }
     var favNameDraft by remember { mutableStateOf("") }
+
+    // Long-press editing state for an existing favorite.
+    var editingFavoriteId by rememberSaveable { mutableStateOf<String?>(null) }
+    var editFavNameDraft by remember { mutableStateOf("") }
+    var editFavLatDraft by remember { mutableStateOf("") }
+    var editFavLngDraft by remember { mutableStateOf("") }
+    var editFavAltDraft by remember { mutableStateOf("") }
+    var editFavoriteError by remember { mutableStateOf<String?>(null) }
+
+    val openFavoriteEditor: (FavoriteLocation) -> Unit = { favorite ->
+        val displayFavoritePt = if (coordSystem == CoordSystem.GCJ02) {
+            CoordTransform.wgs84ToGcj02(favorite.latitude, favorite.longitude)
+        } else {
+            LatLng(favorite.latitude, favorite.longitude)
+        }
+        editingFavoriteId = favorite.id
+        editFavNameDraft = favorite.name
+        editFavLatDraft = String.format(Locale.US, "%.6f", displayFavoritePt.lat)
+        editFavLngDraft = String.format(Locale.US, "%.6f", displayFavoritePt.lng)
+        editFavAltDraft = String.format(Locale.US, "%.1f", favorite.altitude)
+        editFavoriteError = null
+    }
+
+    fun saveEditedFavorite() {
+        val favoriteId = editingFavoriteId ?: return
+        val parsedLat = CoordValidator.parseFiniteDouble(editFavLatDraft)
+        val parsedLng = CoordValidator.parseFiniteDouble(editFavLngDraft)
+        val parsedAlt = CoordValidator.parseFiniteDouble(editFavAltDraft)
+        if (parsedLat == null || !CoordValidator.isValidLat(parsedLat)) {
+            editFavoriteError = "请输入有效的纬度 (-90 ~ 90)"
+            return
+        }
+        if (parsedLng == null || !CoordValidator.isValidLng(parsedLng)) {
+            editFavoriteError = "请输入有效的经度 (-180 ~ 180)"
+            return
+        }
+        if (parsedAlt == null || !CoordValidator.isValidAlt(parsedAlt)) {
+            editFavoriteError = "请输入有效的海拔 (-500 ~ 100000 米)"
+            return
+        }
+        val wgs = if (coordSystem == CoordSystem.GCJ02) {
+            CoordTransform.gcj02ToWgs84(parsedLat, parsedLng)
+        } else {
+            LatLng(parsedLat, parsedLng)
+        }
+        if (!CoordValidator.isValidLat(wgs.lat) || !CoordValidator.isValidLng(wgs.lng)) {
+            editFavoriteError = "请输入有效的坐标"
+            return
+        }
+        if (!AeroLocRepository.updateFavorite(
+                id = favoriteId,
+                name = editFavNameDraft,
+                lat = wgs.lat,
+                lng = wgs.lng,
+                alt = parsedAlt
+            )
+        ) {
+            editFavoriteError = "收藏地点已不存在，请重新打开编辑"
+            return
+        }
+        editingFavoriteId = null
+        editFavoriteError = null
+        onShowMessage("已更新收藏地点")
+    }
 
     Column(
         modifier = Modifier
@@ -964,16 +1029,16 @@ fun LocationScreen(
         // 4. Favorite Locations List
         M3SectionHeading(
             title = "收藏地点",
-            supportingText = "把常用位置留在手边"
+            supportingText = "点击切换位置，长按编辑记录"
         )
         M3Group(
-            title = "常用位置 (${favorites.size})",
+            title = null,
             colors = pageColors
         ) {
             if (favorites.isEmpty()) {
                 M3Item(
                     title = { Text("暂无收藏地点", color = pageColors.summary) },
-                    summary = { Text("点击上方“收藏当前点”按钮保存常用位置", color = pageColors.summary) }
+                    summary = { Text("点击上方“收藏当前点”按钮保存地点", color = pageColors.summary) }
                 )
             } else {
                 favorites.forEachIndexed { idx, fav ->
@@ -994,6 +1059,7 @@ fun LocationScreen(
                             mapZoomController.centerOn(fav.latitude, fav.longitude)
                             onShowMessage("已切换至 ${fav.name}")
                         },
+                        onLongClick = { openFavoriteEditor(fav) },
                         title = { Text(fav.name, color = pageColors.title, fontWeight = FontWeight.Medium) },
                         summary = {
                             Text(
@@ -1069,5 +1135,80 @@ fun LocationScreen(
             text = "取消",
             onClick = { showFavDialog = false }
         ),
+    )
+
+    M3Dialog(
+        visible = editingFavoriteId != null,
+        onDismissRequest = {
+            editingFavoriteId = null
+            editFavoriteError = null
+        },
+        title = "编辑收藏地点",
+        message = "坐标按 ${coordSystem.label} 输入",
+        content = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = M3DialogDefaults.contentPadding),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                M3TextField(
+                    modifier = Modifier.fillMaxWidth(),
+                    value = editFavNameDraft,
+                    onValueChange = { editFavNameDraft = it },
+                    title = "名称",
+                    placeholder = "收藏点",
+                    minLines = 1,
+                    maxLines = 1
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    M3TextField(
+                        modifier = Modifier.weight(1f),
+                        value = editFavLatDraft,
+                        onValueChange = { editFavLatDraft = it; editFavoriteError = null },
+                        title = "纬度",
+                        minLines = 1,
+                        maxLines = 1
+                    )
+                    M3TextField(
+                        modifier = Modifier.weight(1f),
+                        value = editFavLngDraft,
+                        onValueChange = { editFavLngDraft = it; editFavoriteError = null },
+                        title = "经度",
+                        minLines = 1,
+                        maxLines = 1
+                    )
+                }
+                M3TextField(
+                    modifier = Modifier.fillMaxWidth(),
+                    value = editFavAltDraft,
+                    onValueChange = { editFavAltDraft = it; editFavoriteError = null },
+                    title = "海拔 (米)",
+                    minLines = 1,
+                    maxLines = 1
+                )
+                editFavoriteError?.let { error ->
+                    Text(
+                        text = error,
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+            }
+        },
+        confirmAction = M3DialogAction(
+            text = "保存",
+            onClick = { saveEditedFavorite() }
+        ),
+        dismissAction = M3DialogAction(
+            text = "取消",
+            onClick = {
+                editingFavoriteId = null
+                editFavoriteError = null
+            }
+        )
     )
 }

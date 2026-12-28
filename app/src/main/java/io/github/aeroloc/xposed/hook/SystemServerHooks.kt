@@ -1297,10 +1297,9 @@ object SystemServerHooks {
         config.gmsPassthroughPackages.any { it != GMS_PACKAGE }
 
     /**
-     * Keep the normal spoofing path for camera builds whose obfuscated hooks are not supported.
-     * The camera process performs the same version check before using its hooks. A missing
-     * package-manager result is treated as unsupported, which is the safe behavior for the
-     * system-server side because it avoids silently exposing a real location.
+     * Keep the normal spoofing path when the camera version cannot be resolved. A resolved
+     * version is allowed to attempt the best-effort camera hooks, while the known version keeps
+     * its original provider through shouldPrioritizePixelCameraWorkSource.
      */
     internal fun shouldKeepPixelCameraAsSpoofTarget(
         config: HookConfigSnapshot,
@@ -1308,7 +1307,7 @@ object SystemServerHooks {
         versionCode: Long?
     ): Boolean = config.usesPixelCameraGps(packageName) &&
         packageName != null && packageName in config.targetPackages &&
-        versionCode != HookConfigSnapshot.PIXEL_CAMERA_VERSION_CODE
+        versionCode == null
 
     private fun isTargetForSystemServer(
         config: HookConfigSnapshot,

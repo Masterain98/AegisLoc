@@ -1316,6 +1316,27 @@ object AeroLocRepository {
         persistFavorites(updated)
     }
 
+    fun updateFavorite(id: String, name: String, lat: Double, lng: Double, alt: Double): Boolean {
+        if (!CoordValidator.isValidLat(lat) || !CoordValidator.isValidLng(lng)) return false
+        if (_favorites.value.none { it.id == id }) return false
+        val safeAlt = CoordValidator.sanitizeAlt(alt)
+        val updated = _favorites.value.map { favorite ->
+            if (favorite.id == id) {
+                favorite.copy(
+                    name = name.trim().ifEmpty { "收藏点" },
+                    latitude = lat,
+                    longitude = lng,
+                    altitude = safeAlt
+                )
+            } else {
+                favorite
+            }
+        }
+        _favorites.value = updated
+        persistFavorites(updated)
+        return true
+    }
+
     fun removeFavorite(id: String) {
         val updated = _favorites.value.filterNot { it.id == id }
         _favorites.value = updated

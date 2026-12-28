@@ -2,6 +2,7 @@ package io.github.aeroloc.xposed.ui.screens
 
 import io.github.aeroloc.xposed.ui.components.*
 
+import android.content.Context
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -39,11 +40,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.aeroloc.xposed.BuildConfig
 import io.github.aeroloc.xposed.data.AeroLocRepository
+import io.github.aeroloc.xposed.hook.HookConfigSnapshot
 import io.github.aeroloc.xposed.model.SearchProvider
 import io.github.aeroloc.xposed.ui.components.M3Card
 import io.github.aeroloc.xposed.ui.components.SelectionDropdown
@@ -51,11 +54,30 @@ import io.github.aeroloc.xposed.ui.theme.AtmosphericTokens
 import io.github.aeroloc.xposed.ui.theme.LocalAeroLocDarkTheme
 import io.github.aeroloc.xposed.ui.theme.TabularCompactStyle
 
+private const val PHONE_SERVICE_PACKAGE = "com.android.phone"
+
+private data class PixelCameraVersionInfo(
+    val versionName: String?,
+    val versionCode: Long?
+) {
+    val isKnownVersion: Boolean
+        get() = versionCode == HookConfigSnapshot.PIXEL_CAMERA_VERSION_CODE
+}
+
+@Suppress("DEPRECATION")
+private fun readPixelCameraVersion(context: Context): PixelCameraVersionInfo {
+    return runCatching {
+        val packageInfo = context.packageManager.getPackageInfo(HookConfigSnapshot.PIXEL_CAMERA_PACKAGE, 0)
+        PixelCameraVersionInfo(packageInfo.versionName, packageInfo.longVersionCode)
+    }.getOrDefault(PixelCameraVersionInfo(versionName = null, versionCode = null))
+}
+
 @Composable
 fun EngineScreen(
     contentPadding: PaddingValues,
     onShowMessage: (String) -> Unit
 ) {
+    val context = LocalContext.current
     val isDark = LocalAeroLocDarkTheme.current
     val pageColors = m3PageColors()
     val config by AeroLocRepository.config.collectAsState()
@@ -68,6 +90,9 @@ fun EngineScreen(
     val googleMapsApiKey by AeroLocRepository.googleMapsApiKey.collectAsState()
     val googlePlacesApiKey by AeroLocRepository.googlePlacesApiKey.collectAsState()
     val googleSharedKeyMode by AeroLocRepository.googleSharedKeyMode.collectAsState()
+    val pixelCameraVersion = remember(context, config.pixelCameraRealGps) {
+        if (config.pixelCameraRealGps) readPixelCameraVersion(context) else null
+    }
 
     var amapKeyDraft by remember { mutableStateOf(amapApiKey) }
     var tencentKeyDraft by remember { mutableStateOf(tencentApiKey) }
@@ -287,7 +312,7 @@ fun EngineScreen(
                 title = { Text("基站定位反纠偏", color = pageColors.title) },
                 summary = {
                     Text(
-                        "拦截基站广播",
+                        "拦截基站广播。需要在 LSPosed 中勾选 Phone Service",
                         color = pageColors.summary
                     )
                 },
@@ -296,6 +321,17 @@ fun EngineScreen(
                         checked = config.blockCellInfo,
                         onCheckedChange = { checked ->
                             AeroLocRepository.updateConfig { it.copy(blockCellInfo = checked) }
+                            if (checked) {
+                                onShowMessage("正在请求 LSPosed 激活 Phone Service 的作用域")
+                                AeroLocRepository.requestAppScope(PHONE_SERVICE_PACKAGE) { result ->
+                                    onShowMessage(result.message)
+                                }
+                            } else {
+                                onShowMessage("正在请求 LSPosed 移除 Phone Service 的作用域")
+                                AeroLocRepository.removeAppScope(PHONE_SERVICE_PACKAGE) { result ->
+                                    onShowMessage(result.message)
+                                }
+                            }
                         }
                     )
                 }
@@ -386,10 +422,36 @@ fun EngineScreen(
                 leadingCenterVertically = true,
                 title = { Text("Pixel 相机使用真实定位", color = pageColors.title) },
                 summary = {
-                    Text(
-                        "支持 Pixel 相机 11.3.038.1034874806.21。请在 LSPosed 勾选 Pixel 相机，切换后重开相机。",
-                        color = pageColors.summary
-                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            "需要在 LSPosed 中勾选 Pixel 相机",
+                            color = pageColors.summary
+                        )
+                        if (config.pixelCameraRealGps) {
+                            val versionColor = if (pixelCameraVersion?.isKnownVersion == true) {
+                                AtmosphericTokens.statusSuccess(isDark)
+                            } else {
+                                AtmosphericTokens.statusWarning(isDark)
+                            }
+                            val versionSummary = when {
+                                pixelCameraVersion == null -> "未检测到 Pixel Camera [兼容性未知]"
+                                pixelCameraVersion.isKnownVersion -> {
+                                    "${pixelCameraVersion.versionName ?: "版本号未知"}（versionCode ${pixelCameraVersion.versionCode}）"
+                                }
+                                pixelCameraVersion.versionName.isNullOrBlank() -> {
+                                    "版本号未知 [兼容性未知]"
+                                }
+                                else -> {
+                                    "${pixelCameraVersion.versionName}（versionCode ${pixelCameraVersion.versionCode ?: "未知"}）[兼容性未知]"
+                                }
+                            }
+                            Text(
+                                "当前版本 $versionSummary",
+                                color = versionColor,
+                                style = TabularCompactStyle
+                            )
+                        }
+                    }
                 },
                 trailing = {
                     M3Switch(
@@ -404,7 +466,7 @@ fun EngineScreen(
                 M3Divider()
                 M3Item(
                     leading = { Icon(Icons.Filled.Wifi, contentDescription = null) },
-                leadingCenterVertically = true,
+                    leadingCenterVertically = true,
                     title = { Text("Wi-Fi 辅助定位", color = pageColors.title) },
                     summary = {
                         Text(

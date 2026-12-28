@@ -71,9 +71,9 @@
 
    * 勾选 **系统框架 (`system`)** 
 
-   * 勾选 **电话服务 (`com.android.phone`)** （用于基站反纠偏）
+   * 「引擎」页开启「基站定位反纠偏」时，AeroLoc 会请求 LSPosed 添加 **电话服务 (`com.android.phone`)** 作用域；关闭开关时会请求移除该作用域。也可以在 LSPosed 中手动勾选或移除。
 
-   * 如需让 Pixel 相机 **11.3.038.1034874806.21** 保存真实位置，额外勾选 **Pixel 相机 (`com.google.android.GoogleCamera`)**。在 AeroLoc 的「引擎」页开启「Pixel 相机使用真实定位」，再强行停止并重新打开相机。Google Play 服务继续按 AeroLoc 中的配置获取虚拟定位。
+   * 如需让 Pixel 相机保存真实位置，额外勾选 **Pixel 相机 (`com.google.android.GoogleCamera`)**。在 AeroLoc 的「引擎」页开启「Pixel 相机使用真实定位」，再强行停止并重新打开相机。开关启用后，页面会显示当前 Camera 版本和兼容性状态，未匹配版本也会尝试使用定向修复。
    * 可在同一页开启「Wi-Fi 辅助定位」。相机在前台且开启「保存位置信息」时，AeroLoc 会在室内和室外向 BeaconDB 查询附近 Wi-Fi 接入点的标识和信号强度。仅采用误差半径在 100 米以内的 Wi-Fi 结果。有卫星坐标时，只有两种位置相符且 Wi-Fi 的误差半径至少小 20% 才会切换到 Wi-Fi。两种来源都不可用时照片留空。 [BeaconDB 隐私说明](https://beacondb.net/privacy/)
 
 4. 首次启用后**重启设备**（后续升级可热重载，无需重启）。

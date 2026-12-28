@@ -24,7 +24,6 @@ import kotlin.math.abs
 
 internal object PixelCameraHooks {
     private const val TAG = "AeroLoc.PixelCamera"
-    private const val CAMERA_VERSION_CODE = HookConfigSnapshot.PIXEL_CAMERA_VERSION_CODE // 11.3.038.1034874806.21
     private const val FRAMEWORK_GPS_FALLBACK_KEY = "aeroloc_framework_gps_fallback"
     private const val FRAMEWORK_NETWORK_FALLBACK_KEY = "aeroloc_framework_network_fallback"
     private const val MAX_FIX_AGE_MS = 15_000L
@@ -545,7 +544,8 @@ internal object PixelCameraHooks {
     private fun isSupportedCamera(context: Context): Boolean {
         val packageName = HookConfigSnapshot.PIXEL_CAMERA_PACKAGE
         return context.packageName == packageName && runCatching {
-            context.packageManager.getPackageInfo(packageName, 0).longVersionCode == CAMERA_VERSION_CODE
+            context.packageManager.getPackageInfo(packageName, 0)
+            true
         }.getOrDefault(false)
     }
 }

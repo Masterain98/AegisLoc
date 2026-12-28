@@ -160,7 +160,7 @@ class SystemServerSafetyTest {
         assertFalse(SystemServerHooks.shouldPrioritizePixelCameraWorkSource(config, camera, null))
         assertFalse(SystemServerHooks.shouldPrioritizePixelCameraWorkSource(config, gms, 69858666L))
         assertFalse(SystemServerHooks.shouldKeepPixelCameraAsSpoofTarget(config, camera, 69858666L))
-        assertTrue(SystemServerHooks.shouldKeepPixelCameraAsSpoofTarget(config, camera, 69858667L))
+        assertFalse(SystemServerHooks.shouldKeepPixelCameraAsSpoofTarget(config, camera, 69858667L))
         assertTrue(SystemServerHooks.shouldKeepPixelCameraAsSpoofTarget(config, camera, null))
         assertFalse(SystemServerHooks.shouldKeepPixelCameraAsSpoofTarget(config, gms, 69858667L))
         assertFalse(

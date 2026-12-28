@@ -1,6 +1,7 @@
 package io.github.aeroloc.xposed.ui.components
 
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -130,7 +131,7 @@ fun M3Switch(checked: Boolean, onCheckedChange: ((Boolean) -> Unit)?, modifier: 
 
 @Composable
 fun M3Group(
-    title: String,
+    title: String?,
     footer: String? = null,
     colors: M3PageColors = m3PageColors(),
     content: @Composable ColumnScope.() -> Unit
@@ -139,7 +140,9 @@ fun M3Group(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Text(title, style = MaterialTheme.typography.titleMedium, color = colors.title, modifier = Modifier.padding(horizontal = 4.dp))
+        title?.takeIf { it.isNotBlank() }?.let {
+            Text(it, style = MaterialTheme.typography.titleMedium, color = colors.title, modifier = Modifier.padding(horizontal = 4.dp))
+        }
         Card(
             modifier = Modifier.fillMaxWidth(),
             shape = MaterialTheme.shapes.medium,
@@ -149,6 +152,7 @@ fun M3Group(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun M3Item(
     title: @Composable () -> Unit,
@@ -157,14 +161,24 @@ fun M3Item(
     leadingCenterVertically: Boolean = false,
     trailing: (@Composable () -> Unit)? = null,
     onClick: (() -> Unit)? = null,
+    onLongClick: (() -> Unit)? = null,
     contentPadding: PaddingValues = ListItemDefaults.ContentPadding
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .then(if (onClick == null) Modifier else Modifier
-                .clickable(onClick = onClick)
-                .semantics { role = Role.Button })
+            .then(
+                if (onClick != null || onLongClick != null) {
+                    Modifier
+                        .combinedClickable(
+                            onClick = onClick ?: {},
+                            onLongClick = onLongClick
+                        )
+                        .semantics { role = Role.Button }
+                } else {
+                    Modifier
+                }
+            )
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.Top
     ) {

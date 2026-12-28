@@ -38,3 +38,6 @@ Thumbs.db
 
 # Local workspace attachments
 .codex-attachments/
+
+# Project documentation intentionally kept out of Git history
+docs/

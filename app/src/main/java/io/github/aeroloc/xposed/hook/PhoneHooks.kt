@@ -55,7 +55,7 @@ object PhoneHooks {
                     if (!cfg.enabled || !cfg.blockCellInfo) return@Hooker chain.proceed()
 
                     val callerPkg = resolveCallerPackage(chain.thisObject, chain.args, cfg, knownPkgIdx)
-                    if (cfg.isTarget(callerPkg)) {
+                    if (shouldFilterCellInfo(cfg, callerPkg)) {
                         val retGuard = HookReturnGuards.resolveEmptyListOrSlice(method.returnType)
                         if (retGuard.handled) {
                             return@Hooker retGuard.value
@@ -75,7 +75,7 @@ object PhoneHooks {
                     if (!cfg.enabled || !cfg.blockCellInfo) return@Hooker chain.proceed()
 
                     val callerPkg = resolveCallerPackage(chain.thisObject, chain.args, cfg, knownPkgIdx)
-                    if (cfg.isTarget(callerPkg) && HookReturnGuards.isNullableObjectReturnType(method.returnType)) {
+                    if (shouldFilterCellInfo(cfg, callerPkg) && HookReturnGuards.isNullableObjectReturnType(method.returnType)) {
                         return@Hooker null
                     }
                     chain.proceed()
@@ -93,7 +93,7 @@ object PhoneHooks {
                     if (!cfg.enabled || !cfg.blockCellInfo) return@Hooker chain.proceed()
 
                     val callerPkg = resolveCallerPackage(chain.thisObject, chain.args, cfg, knownPkgIdx)
-                    if (cfg.isTarget(callerPkg)) {
+                    if (shouldFilterCellInfo(cfg, callerPkg)) {
                         val retGuard = HookReturnGuards.resolveSuccessSuppressValue(method.returnType)
                         if (retGuard.handled) {
                             if (invokeEmptyCellInfoCallback(chain.args)) {
@@ -125,6 +125,20 @@ object PhoneHooks {
         val params = method.parameterTypes.joinToString(",") { it.name }
         return "aeroloc:phone:${method.declaringClass.name}#${method.name}($params)"
     }
+
+    /**
+     * Cell information is a raw auxiliary input for the shared GMS location engine.
+     * Keep it real while a selected GMS passthrough client is active, then let the
+     * per-client location delivery path decide whether the final result is real or
+     * synthesized. Direct passthrough callers already return false from
+     * [HookConfigSnapshot.isTarget].
+     */
+    internal fun shouldFilterCellInfo(
+        config: HookConfigSnapshot,
+        packageName: String?
+    ): Boolean = config.enabled && config.blockCellInfo &&
+        config.isTarget(packageName) &&
+        !SystemServerHooks.shouldPassThroughGmsAuxiliaryInput(config, packageName)
 
     /**
      * Strictly matches `onCellInfo(List)` by exact parameter type [List::class.java] and returns true

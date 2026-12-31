@@ -231,6 +231,33 @@ class SystemServerSafetyTest {
     }
 
     @Test
+    fun gmsWorkSourceResolution_onlyMapsSinglePassthroughClientAndPreservesVirtualClients() {
+        val passthroughPackage = "com.example.fused"
+        val virtualPackage = "com.example.virtual"
+        val config = HookConfigSnapshot(
+            enabled = true,
+            targetPackages = setOf("com.google.android.gms", virtualPackage),
+            gmsPassthroughPackages = setOf(passthroughPackage)
+        )
+
+        assertEquals(
+            passthroughPackage,
+            SystemServerHooks.resolveGmsWorkSourceTarget(config, listOf(passthroughPackage))
+        )
+        assertEquals(
+            virtualPackage,
+            SystemServerHooks.resolveGmsWorkSourceTarget(config, listOf(virtualPackage))
+        )
+        assertNull(
+            SystemServerHooks.resolveGmsWorkSourceTarget(
+                config,
+                listOf(passthroughPackage, virtualPackage)
+            )
+        )
+        assertNull(SystemServerHooks.resolveGmsWorkSourceTarget(config, emptyList()))
+    }
+
+    @Test
     fun pixelCameraMetadata_readsValidNmeaAndRejectsInvalidFixes() {
         val report = "\$GNGGA,001043.00,4404.14036,N,12118.85961,W,1,12,0.98,1113.0,M,-21.3,M*47\r\n"
         val fix = GnssNmea.parseFix(report)!!

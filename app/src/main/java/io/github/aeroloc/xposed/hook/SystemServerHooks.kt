@@ -1285,8 +1285,8 @@ object SystemServerHooks {
         versionCode == HookConfigSnapshot.PIXEL_CAMERA_VERSION_CODE
 
     /**
-     * GMS is the shared network/location engine for selected passthrough apps.
-     * Keep its raw Wi-Fi and cell inputs real while the per-WorkSource location
+     * GMS is the shared location engine for selected passthrough apps.
+     * Keep its raw Wi-Fi, cell and GNSS inputs real while the per-client location
      * delivery boundary still decides which client may receive the real result.
      */
     internal fun shouldPassThroughGmsAuxiliaryInput(
@@ -1295,6 +1295,35 @@ object SystemServerHooks {
     ): Boolean = config.isGmsVirtualTargetEnabled() &&
         packageName == GMS_PACKAGE &&
         config.gmsPassthroughPackages.any { it != GMS_PACKAGE }
+
+    /**
+     * Resolves a GMS WorkSource to one safe client package. A real location may
+     * only cross the shared GMS boundary when the WorkSource names exactly one
+     * selected passthrough package. Mixed or empty WorkSources remain ambiguous
+     * so a virtual result cannot accidentally be exposed to another client.
+     */
+    internal fun resolveGmsWorkSourceTarget(
+        config: HookConfigSnapshot,
+        packageNames: Collection<String>,
+        serviceInstance: Any? = null
+    ): String? {
+        val packages = packageNames
+            .filter { it.isNotBlank() }
+            .distinct()
+        val passthroughPackages = packages.filter { config.isGmsPassthrough(it) }
+        if (passthroughPackages.size == 1 && packages.size == 1) {
+            return passthroughPackages.single()
+        }
+        if (packages.size == 1) {
+            val onlyPackage = packages.single()
+            if (shouldPrioritizePixelCameraWorkSource(config, onlyPackage, pixelCameraVersionCode(serviceInstance)) ||
+                isTargetForSystemServer(config, onlyPackage, serviceInstance)
+            ) {
+                return onlyPackage
+            }
+        }
+        return null
+    }
 
     /**
      * Keep the normal spoofing path when the camera version cannot be resolved. A resolved
@@ -1411,7 +1440,9 @@ object SystemServerHooks {
                     if (!cfg.enabled || !cfg.blockNmea) return@Hooker chain.proceed()
 
                     val callerPkg = extractPackageNameFromArgs(chain.thisObject, chain.args, cfg, knownPkgIdx)
-                    if (isTargetForSystemServer(cfg, callerPkg, chain.thisObject)) {
+                    if (isTargetForSystemServer(cfg, callerPkg, chain.thisObject) &&
+                        !shouldPassThroughGmsAuxiliaryInput(cfg, callerPkg)
+                    ) {
                         val retGuard = HookReturnGuards.resolveSuccessSuppressValue(method.returnType)
                         if (retGuard.handled) {
                             return@Hooker retGuard.value
@@ -1462,7 +1493,9 @@ object SystemServerHooks {
                                 val origFn = arg as Function<Any?, Any?>
                                 args[i] = Function<Any?, Any?> { reg ->
                                     val regPkg = extractPackageNameFromRegistration(reg, cfg)
-                                    if (isTargetForSystemServer(cfg, regPkg, reg)) {
+                                    if (isTargetForSystemServer(cfg, regPkg, reg) &&
+                                        !shouldPassThroughGmsAuxiliaryInput(cfg, regPkg)
+                                    ) {
                                         null
                                     } else {
                                         origFn.apply(reg)
@@ -1899,9 +1932,9 @@ object SystemServerHooks {
             val identity = getIdentity?.invoke(registration) ?: return@runCatching null
             val pkg = extractPackageFromCallerIdentity(identity)
             if (pkg == GMS_PACKAGE) {
-                val getRequest = findMethodInHierarchy(registration.javaClass, "getRequest")
-                val req = getRequest?.invoke(registration)
-                extractTargetFromLocationRequestWorkSource(req, cfg, registration)?.let { return@runCatching it }
+                extractTargetFromWorkSourceCarrier(registration, cfg, registration)?.let {
+                    return@runCatching it
+                }
             }
             pkg
         }.getOrNull()
@@ -1953,50 +1986,115 @@ object SystemServerHooks {
             }
         }
 
-        // 3. GMS FusedLocationProvider WorkSource unwrapping
+        // 3. GMS shared-engine WorkSource unwrapping. Different Android releases
+        // pass LocationRequest, ProviderRequest or a registration object here.
         if (resolvedPkg == GMS_PACKAGE) {
             for (arg in args) {
-                if (arg != null && arg.javaClass.name.endsWith("LocationRequest")) {
-                    extractTargetFromLocationRequestWorkSource(arg, cfg, serviceInstance)?.let { return it }
-                }
+                extractTargetFromWorkSourceCarrier(arg, cfg, serviceInstance)?.let { return it }
             }
         }
         return resolvedPkg
     }
 
-    private fun extractTargetFromLocationRequestWorkSource(
-        locationRequest: Any?,
+    private fun extractTargetFromWorkSourceCarrier(
+        carrier: Any?,
         cfg: HookConfigSnapshot,
-        serviceInstance: Any? = null
+        serviceInstance: Any? = null,
+        depth: Int = 0
     ): String? {
-        if (locationRequest == null) return null
+        if (carrier == null || depth > 3) return null
+        val packages = extractWorkSourcePackages(carrier, serviceInstance, depth)
+        return resolveGmsWorkSourceTarget(cfg, packages, serviceInstance)
+    }
+
+    /**
+     * Collects every package from a WorkSource holder before making a routing
+     * decision. This prevents a nested list containing one passthrough client
+     * and one virtual client from being accepted merely because the passthrough
+     * entry happened to be visited first.
+     */
+    private fun extractWorkSourcePackages(
+        carrier: Any?,
+        serviceInstance: Any?,
+        depth: Int
+    ): Set<String> {
+        if (carrier == null || depth > 3) return emptySet()
         return runCatching {
-            val getWs = findMethodInHierarchy(locationRequest.javaClass, "getWorkSource")
-            val ws = getWs?.invoke(locationRequest) ?: return@runCatching null
-            val sizeMethod = findMethodInHierarchy(ws.javaClass, "size") ?: return@runCatching null
-            val getPkgMethod = findMethodInHierarchy(ws.javaClass, "getPackageName", Int::class.javaPrimitiveType!!)
-                ?: findMethodInHierarchy(ws.javaClass, "getName", Int::class.javaPrimitiveType!!)
-                ?: return@runCatching null
-            val count = (sizeMethod.invoke(ws) as? Int) ?: 0
-            val packages = (0 until count)
-                .mapNotNull { i -> getPkgMethod.invoke(ws, i) as? String }
-                .distinct()
-            // A WorkSource may represent several clients. Only a single selected
-            // passthrough package is safe to expose to the real fused/network path.
-            val passthroughPackages = packages.filter { cfg.isGmsPassthrough(it) }
-            if (passthroughPackages.size == 1 && packages.size == 1) {
-                return@runCatching passthroughPackages.single()
+            val packages = linkedSetOf<String>()
+            val sizeMethod = findMethodInHierarchy(carrier.javaClass, "size")
+            val getPkgMethod = findMethodInHierarchy(carrier.javaClass, "getPackageName", Int::class.javaPrimitiveType!!)
+                ?: findMethodInHierarchy(carrier.javaClass, "getName", Int::class.javaPrimitiveType!!)
+            if (sizeMethod != null && getPkgMethod != null) {
+                val count = (sizeMethod.invoke(carrier) as? Int) ?: 0
+                for (i in 0 until count) {
+                    (getPkgMethod.invoke(carrier, i) as? String)
+                        ?.takeIf { it.isNotBlank() }
+                        ?.let { packages.add(it) }
+                }
             }
-            // Preserve the existing version-gated Camera provider exception. It is
-            // independent from the generic GMS passthrough policy.
-            if (packages.size == 1) {
-                val onlyPackage = packages.single()
-                if (shouldPrioritizePixelCameraWorkSource(cfg, onlyPackage, pixelCameraVersionCode(serviceInstance)) ||
-                    isTargetForSystemServer(cfg, onlyPackage)
-                ) return@runCatching onlyPackage
+
+            // Android WorkChain entries identify clients by UID instead of package
+            // name. Resolve those UIDs when the surrounding service can provide a
+            // PackageManager context. Shared UIDs remain conservative because all
+            // packages are added and the final resolver rejects mixed clients.
+            val uidMethods = listOf("getAttributionUid", "getUids")
+            for (methodName in uidMethods) {
+                val uidMethod = findMethodInHierarchy(carrier.javaClass, methodName) ?: continue
+                when (val rawUid = uidMethod.invoke(carrier)) {
+                    is Int -> {
+                        getPackagesForUid(serviceInstance, rawUid)?.forEach { packages.add(it) }
+                    }
+                    is IntArray -> {
+                        rawUid.forEach { uid ->
+                            getPackagesForUid(serviceInstance, uid)?.forEach { packages.add(it) }
+                        }
+                    }
+                }
             }
-            null
-        }.getOrNull()
+
+            val nestedMethods = listOf(
+                "getWorkSource",
+                "getWorkSources",
+                "getWorkChains",
+                "getRequest",
+                "getLocationRequest",
+                "getProviderRequest",
+                "getGnssRequest"
+            )
+            for (methodName in nestedMethods) {
+                val method = findMethodInHierarchy(carrier.javaClass, methodName) ?: continue
+                val nested = method.invoke(carrier) ?: continue
+                when (nested) {
+                    is Iterable<*> -> nested.forEach {
+                        packages.addAll(extractWorkSourcePackages(it, serviceInstance, depth + 1))
+                    }
+                    is Array<*> -> nested.forEach {
+                        packages.addAll(extractWorkSourcePackages(it, serviceInstance, depth + 1))
+                    }
+                    else -> packages.addAll(extractWorkSourcePackages(nested, serviceInstance, depth + 1))
+                }
+            }
+
+            // Android 17's Registration keeps the original client request in
+            // private fields while getRequest() may expose a provider-normalized
+            // copy. Inspect only the known request fields so the original
+            // WorkSource survives that normalization boundary.
+            val nestedFields = listOf(
+                "mBaseRequest",
+                "mProviderLocationRequest",
+                "mRequest",
+                "mWorkSource",
+                "mProviderRequest",
+                "mLocationRequest",
+                "mGnssRequest"
+            )
+            for (fieldName in nestedFields) {
+                val field = findFieldInHierarchy(carrier.javaClass, fieldName) ?: continue
+                val nested = field.get(carrier) ?: continue
+                packages.addAll(extractWorkSourcePackages(nested, serviceInstance, depth + 1))
+            }
+            packages
+        }.getOrDefault(emptySet())
     }
 
     private fun extractPackageFromTelephonyArgs(
